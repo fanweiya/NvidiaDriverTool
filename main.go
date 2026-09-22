@@ -11,13 +11,27 @@ import (
 var (
 	kernel32Main      = syscall.NewLazyDLL("kernel32.dll")
 	procAttachConsole = kernel32Main.NewProc("AttachConsole")
+	procGetStdHandle  = kernel32Main.NewProc("GetStdHandle")
 )
 
 const attachParentProcess = ^uintptr(0)
+const stdOutputHandle = ^uintptr(11) + 1 // (DWORD)-11
+
+// attachConsoleIfNeeded attaches to the parent console only when the process was
+// launched from a terminal. When started by double-click (GUI subsystem, no
+// inherited stdout handle) it does nothing, so no console window ever flashes.
+func attachConsoleIfNeeded() {
+	// If we already inherit a valid stdout handle, a parent console exists.
+	h, _, _ := procGetStdHandle.Call(stdOutputHandle)
+	if h == 0 || h == ^uintptr(0) {
+		return // GUI launch: no console, skip attach to avoid a flashing console window
+	}
+	procAttachConsole.Call(attachParentProcess)
+}
 
 func main() {
 	// Attach to parent console if run from terminal
-	procAttachConsole.Call(attachParentProcess)
+	attachConsoleIfNeeded()
 
 	cliMode := flag.Bool("cli", false, "Run in headless CLI mode")
 	tdrOnly := flag.Bool("tdr-only", false, "Apply TDR 60s registry tweaks and exit")
