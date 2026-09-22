@@ -26,6 +26,9 @@ for s in [
     "Built-in crash-proof stability optimization: one click injects TdrDelay = 60 s and TdrDdiDelay = 60 s registry values, eliminating driver timeouts, freezes and BSODs caused by long AI inference (> 2 s GPU stalls); locks persistence/performance mode automatically.",
     "One-click Chinese / English UI switching for international teams.",
     "Smart download fault tolerance: if the official CDN fails, it retries automatically through an edge proxy; after repeated failures it offers the official manual-download page as a fallback.",
+    "Color-coded log: errors in red, warnings in orange, success in green, download progress and links in blue.",
+    "Log URLs are clickable - one click opens the link in your default browser.",
+    "Before downloading or installing, the tool detects programs that may be using the GPU (imaging software, inference services, browsers, conferencing) and prompts you to close them.",
     "Both GUI and CLI modes, ready for automated deployment scripts.",
 ]:
     body(doc, s, CN, style='List Bullet')
@@ -49,7 +52,7 @@ make_table(doc, ["No.", "Name", "Description"], [
     ["1", "Local GPU & Driver Status", "Detected GPU model (with probe source), current driver version, and baseline check (green = OK / red = upgrade needed)."],
     ["2", "NVIDIA Official Driver Match", "After \"Query Driver\": matched model, latest driver version, driver type, package size and release date."],
     ["3", "Deployment & Stability Options", "Two checkboxes: Clean install (-clean, checked by default) and Apply stability tweaks (checked by default)."],
-    ["4", "Progress bar / Log", "Live download progress, speed and size, plus step-by-step execution logs."],
+    ["4", "Progress bar / Log", "Live download progress, speed and size, plus step-by-step execution logs. The log is color-coded (red = error, orange = warning, green = success, blue = progress/links) and URLs are clickable - clicking one opens the link in your default browser."],
     ["5", "Action buttons", "1. Detect GPU -> 2. Query Driver -> 3. Download -> 4. Install Driver -> 5. Apply Stability, plus \"Auto Deploy All\"."],
     ["6", "Language toggle", "Top-right corner; switches all UI text between Chinese and English."],
 ], CN, widths=[1.2, 4.2, 9.8])
@@ -69,14 +72,15 @@ body(doc, "Shows the latest driver version, type (GeForce official / Quadro / En
 note(doc, "If the log says \"Please run step 1 (Detect GPU) first\", perform Step 1 first.", CN)
 
 h2(doc, "Step 3: Download (3. Download)", CN)
+body(doc, "Before downloading, the tool scans for programs that may be holding the GPU (Python inference, imaging software, browsers, video conferencing) and warns you in the log; close them if listed.", CN, style='List Number')
 body(doc, "Downloads the installer from NVIDIA's official CDN at full speed with a live progress bar and log.", CN, style='List Number')
 body(doc, "If the direct CDN connection fails (e.g. rate limiting), the tool automatically retries through an EdgeMirror edge proxy - no action needed.", CN, style='List Number')
 body(doc, "The finished package is saved to your Downloads folder; the full path is printed in the log.", CN, style='List Number')
-note(doc, "Avoid pulling drivers repeatedly in a short time - NVIDIA's CDN rate-limits frequent requests. After several consecutive failures, the log offers the official lookup page (https://www.nvidia.com/en-us/drivers/) as a manual fallback, including the exact model and version to download.", CN)
+note(doc, "Avoid pulling drivers repeatedly in a short time - NVIDIA's CDN rate-limits frequent requests. After several consecutive failures, the log shows the official lookup page in red and pops up a dialog: click Yes to open https://www.nvidia.com/en-us/drivers/ in your browser and download the matching model/version manually.", CN)
 
 h2(doc, "Step 4: Install Driver (4. Install Driver)", CN)
 body(doc, "Confirm the two checkboxes under \"Deployment & Stability Options\" (both checked by default).", CN, style='List Number')
-body(doc, "Click to apply stability tweaks first (if checked), then launch the NVIDIA installer wizard (GUI) with -clean and -noreboot flags.", CN, style='List Number')
+body(doc, "Click to apply stability tweaks first (if checked); the tool again warns about GPU-consuming programs before launching the NVIDIA installer wizard (GUI) with -clean and -noreboot flags.", CN, style='List Number')
 body(doc, "Finish the installation in the popup NVIDIA wizard, then reboot.", CN, style='List Number')
 note(doc, "Smart detection: if this tool has not downloaded a driver yet, it first auto-detects a manually downloaded NVIDIA installer in your Downloads folder; if none is found, a file picker opens so you can locate it. Drivers downloaded manually from the website can therefore be installed through this button too.", CN)
 
@@ -140,6 +144,12 @@ faq = [
      "A: No. The tool distinguishes them automatically: consumer cards get Game Ready / Studio DCH drivers, while professional and compute cards get Quadro / Enterprise Certified Production Branch drivers."),
     ("Q: Which Windows versions are supported?",
      "A: All 64-bit Windows 10 and Windows 11 editions, no version distinction needed; 32-bit systems are not supported."),
+    ("Q: The window shows \"Not Responding\" when I close the program?",
+     "A: Fixed in the current build. Closing the window now destroys it properly and the app exits immediately; any pending background task winds down within seconds instead of leaving a hung window."),
+    ("Q: Are the URLs in the log clickable?",
+     "A: Yes. The log is color-coded by severity, and the official CDN link and lookup-page URLs are clickable hyperlinks - one click opens them in your default browser."),
+    ("Q: It warns that some programs are using the GPU - what should I do?",
+     "A: Close the listed programs (imaging software, inference services, browsers, conferencing) before installing; otherwise installation may fail, files may be locked, or a forced reboot may be required."),
 ]
 for q, a in faq:
     body(doc, q, CN, bold=True)
