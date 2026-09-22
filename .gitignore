@@ -15,3 +15,7 @@ Thumbs.db
 Desktop.ini
 .vscode/
 .idea/
+
+# Python bytecode
+__pycache__/
+*.pyc
