@@ -51,6 +51,8 @@ func ApplyStabilityTweaks() ([]string, error) {
 	)
 	if ret == 0 {
 		logs = append(logs, "[TDR OPTIMIZED] Successfully set TdrDelay = 60 seconds (prevents AI inference timeout)")
+	} else {
+		return logs, fmt.Errorf("failed to set TdrDelay (code %d)", ret)
 	}
 
 	tdrDdiName, _ := syscall.UTF16PtrFromString("TdrDdiDelay")
@@ -64,6 +66,8 @@ func ApplyStabilityTweaks() ([]string, error) {
 	)
 	if ret == 0 {
 		logs = append(logs, "[TDR OPTIMIZED] Successfully set TdrDdiDelay = 60 seconds")
+	} else {
+		return logs, fmt.Errorf("failed to set TdrDdiDelay (code %d)", ret)
 	}
 
 	// 2. Set NVIDIA driver power management mode to persistence if nvidia-smi is available

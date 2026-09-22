@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -150,6 +151,7 @@ type GUIApp struct {
 	hFontBold      uintptr
 
 	mu             sync.Mutex
+	busy           atomic.Bool
 	detectedGPU    *LocalGPUInfo
 	matchedMeta    *ProductMeta
 	driverInfo     *DriverInfo
@@ -300,7 +302,34 @@ func (app *GUIApp) setControlsEnabled(enabled bool) {
 		procEnableWindow.Call(app.hwndBtnInst, flag)
 		procEnableWindow.Call(app.hwndBtnStab, flag)
 		procEnableWindow.Call(app.hwndBtnAuto, flag)
+		procEnableWindow.Call(app.hwndBtnLang, flag)
 	})
+}
+
+func (app *GUIApp) startOperation(operation func()) {
+	if !app.busy.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer app.postTask(func() { app.busy.Store(false) })
+		operation()
+	}()
+}
+
+func (app *GUIApp) localGPU() *LocalGPUInfo {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	return app.detectedGPU
+}
+
+func (app *GUIApp) clearDriverState() {
+	app.matchedMeta = nil
+	app.driverInfo = nil
+	app.downloadedFile = ""
+	app.setStatus(app.hwndMatchModel, T("st_wait_query"))
+	app.setStatus(app.hwndMatchVer, T("st_wait_query"))
+	app.setStatus(app.hwndMatchSize, "")
+	app.setProgress(0)
 }
 
 // isChecked reads a checkbox state on the GUI thread (safe from any goroutine).
@@ -363,10 +392,7 @@ func (app *GUIApp) relocalize() {
 	}
 	if app.driverInfo != nil {
 		// Re-render driver version tag line in the new language
-		proTag := T("tag_geforce")
-		if app.driverInfo.IsQuadroOrPro {
-			proTag = T("tag_pro")
-		}
+		proTag := app.driverInfo.Name
 		app.setStatus(app.hwndMatchVer, fmt.Sprintf("v%s (%s)", app.driverInfo.Version, proTag))
 	}
 }
@@ -382,42 +408,29 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		if globalApp != nil {
 			switch ctrlID {
 			case idBtnDetect:
-				go globalApp.handleDetect()
+				globalApp.startOperation(globalApp.handleDetect)
 			case idBtnQuery:
-				go globalApp.handleQuery()
+				globalApp.startOperation(globalApp.handleQuery)
 			case idBtnDownload:
-				go globalApp.handleDownload()
+				globalApp.startOperation(globalApp.handleDownload)
 			case idBtnInstall:
-				go globalApp.handleInstall()
+				globalApp.startOperation(globalApp.handleInstall)
 			case idBtnStab:
-				go globalApp.handleStability()
+				globalApp.startOperation(globalApp.handleStability)
 			case idBtnAuto:
-				go globalApp.handleAuto()
+				globalApp.startOperation(globalApp.handleAuto)
 			case idBtnLang:
 				globalApp.toggleLanguage()
 			}
 		}
 		return 0
 	case wmNotify:
-		// EN_LINK notifications from the RichEdit log box (clickable URLs)
-		type nmhdr struct {
-			HwndFrom uintptr
-			IdFrom   uintptr
-			Code     int32
-		}
-		type enLinkStruct struct {
-			Hdr     nmhdr
-			Msg     uint32
-			WParam  uintptr
-			LParam  uintptr
-			ChRange struct{ CpMin, CpMax int32 }
-		}
-		const wmLButtonDown = 0x0201
-		el := (*enLinkStruct)(unsafe.Pointer(lParam))
-		if el.Hdr.Code == enLink && el.Msg == wmLButtonDown && globalApp != nil {
-			url := globalApp.richTextRange(el.ChRange.CpMin, el.ChRange.CpMax)
-			if url != "" {
-				openURL(url)
+		if globalApp != nil {
+			if start, end, ok := readLinkNotification(lParam, globalApp.hwndLogEdit); ok {
+				url := globalApp.richTextRange(start, end)
+				if url != "" {
+					openURL(url)
+				}
 			}
 		}
 		return 0
@@ -430,7 +443,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		if globalApp != nil {
 			switch ctl {
 			case globalApp.hwndGpuStatus:
-				gpu := globalApp.detectedGPU
+				gpu := globalApp.localGPU()
 				if gpu != nil {
 					if !gpu.NeedsUpgrade {
 						procSetTextColor.Call(hdc, uintptr(0x00289600)) // green
@@ -442,7 +455,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 				}
 				return brush
 			case globalApp.hwndGpuDriver:
-				gpu := globalApp.detectedGPU
+				gpu := globalApp.localGPU()
 				if gpu != nil {
 					if !gpu.NeedsUpgrade {
 						procSetTextColor.Call(hdc, uintptr(0x00289600))
@@ -640,7 +653,7 @@ func StartGUI() {
 	app.appendLog(T("log_support"))
 	app.appendLog(T("log_banner1"))
 
-	go app.handleDetect()
+	app.startOperation(app.handleDetect)
 
 	// Message Loop
 	var msg struct {
@@ -664,6 +677,9 @@ func StartGUI() {
 
 // toggleLanguage switches between Chinese and English and refreshes UI text
 func (app *GUIApp) toggleLanguage() {
+	if app.busy.Load() {
+		return
+	}
 	if currentLang == LangZH {
 		SetLang(LangEN)
 	} else {
@@ -707,6 +723,12 @@ func (app *GUIApp) handleDetect() {
 }
 
 func (app *GUIApp) detectInternal() bool {
+	app.mu.Lock()
+	app.detectedGPU = nil
+	app.mu.Unlock()
+	app.clearDriverState()
+	app.setStatus(app.hwndGpuDriver, T("st_wait_detect"))
+	app.setStatus(app.hwndGpuStatus, T("st_baseline"))
 	app.appendLog(T("log_step_detect"))
 	info, err := DetectLocalGPU()
 	if err != nil {
@@ -715,7 +737,9 @@ func (app *GUIApp) detectInternal() bool {
 		return false
 	}
 
+	app.mu.Lock()
 	app.detectedGPU = info
+	app.mu.Unlock()
 	app.setStatus(app.hwndGpuName, fmt.Sprintf("%s (%s)", info.Name, info.Source))
 
 	verText := info.DriverVersion
@@ -741,6 +765,7 @@ func (app *GUIApp) handleQuery() {
 }
 
 func (app *GUIApp) queryInternal() bool {
+	app.clearDriverState()
 	if app.detectedGPU == nil {
 		app.appendLog(T("warn_need_detect"))
 		return false
@@ -774,10 +799,7 @@ func (app *GUIApp) queryInternal() bool {
 	}
 	app.driverInfo = driver
 
-	proTag := T("tag_geforce")
-	if driver.IsQuadroOrPro {
-		proTag = T("tag_pro")
-	}
+	proTag := driver.Name
 	app.setStatus(app.hwndMatchVer, fmt.Sprintf("v%s (%s)", driver.Version, proTag))
 	app.setStatus(app.hwndMatchSize, fmt.Sprintf("%s | %s", driver.FileSize, driver.ReleaseDate))
 
@@ -793,6 +815,7 @@ func (app *GUIApp) handleDownload() {
 }
 
 func (app *GUIApp) downloadInternal() bool {
+	app.downloadedFile = ""
 	if app.driverInfo == nil {
 		app.appendLog(T("warn_need_query"))
 		return false
@@ -835,22 +858,12 @@ func (app *GUIApp) handleInstall() {
 	app.installInternal(false)
 }
 
-// installInternal resolves the installer path (tool download → Downloads scan →
-// file picker) and launches it. silent=true performs a fully unattended install.
+// installInternal uses the current download or an explicitly selected installer.
 func (app *GUIApp) installInternal(silent bool) bool {
 	installerPath := app.downloadedFile
 
-	// Fallback 1: auto-detect newest NVIDIA driver package in Downloads
-	if installerPath == "" {
-		downloadDir := filepath.Join(os.Getenv("USERPROFILE"), "Downloads")
-		if found := FindLatestDriverInDownloads(downloadDir); found != "" {
-			installerPath = found
-			app.appendLog(fmt.Sprintf(T("info_auto_found"), found))
-		}
-	}
-
-	// Fallback 2: let the user pick the installer file manually
-	if installerPath == "" {
+	// Unattended installation must never guess or prompt for a different package.
+	if installerPath == "" && !silent {
 		app.appendLog(T("info_ask_pick"))
 		installerPath = app.pickDriverFile()
 		if installerPath != "" {
@@ -1061,7 +1074,7 @@ func openURL(u string) {
 // Used to read the clicked hyperlink text.
 func (app *GUIApp) richTextRange(cpMin, cpMax int32) string {
 	const emGetTextRange = 0x044B
-	if cpMax <= cpMin || cpMax-cpMin > 2048 {
+	if cpMin < 0 || cpMax <= cpMin || int64(cpMax)-int64(cpMin) > 2048 {
 		return ""
 	}
 	type textRangeW struct {

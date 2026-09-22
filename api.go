@@ -153,9 +153,28 @@ func normalizeGPUName(name string) string {
 
 // QueryDriver retrieves download details for a matched product
 func QueryDriver(meta *ProductMeta) (*DriverInfo, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
-	queryURL := fmt.Sprintf("%s&psid=%v&pfid=%v&osID=%v&languageCode=1033&beta=0&isWHQL=1&dch=1",
-		nvidiaAjaxURL, meta.ProductSeriesID, meta.ProductFamilyID, meta.OperatingSystemID)
+	return queryDriver(meta, &http.Client{Timeout: 10 * time.Second})
+}
+
+func driverQueryURL(meta *ProductMeta) string {
+	query := url.Values{
+		"psid": {fmt.Sprint(meta.ProductSeriesID)}, "pfid": {fmt.Sprint(meta.ProductFamilyID)},
+		"osID": {fmt.Sprint(meta.OperatingSystemID)}, "languageCode": {"1033"},
+		"beta": {"0"}, "isWHQL": {"1"}, "dch": {"1"},
+	}
+	if fmt.Sprint(meta.ProductTypeID) == "1" {
+		// Match the official Studio search; isWHQL=1 excludes Studio results in this API.
+		query.Set("isWHQL", "0")
+		query.Set("upCRD", "1")
+	}
+	return nvidiaAjaxURL + "&" + query.Encode()
+}
+
+func queryDriver(meta *ProductMeta, client *http.Client) (*DriverInfo, error) {
+	if meta == nil {
+		return nil, fmt.Errorf("missing NVIDIA product metadata")
+	}
+	queryURL := driverQueryURL(meta)
 
 	req, err := http.NewRequest("GET", queryURL, nil)
 	if err != nil {
@@ -168,6 +187,9 @@ func QueryDriver(meta *ProductMeta) (*DriverInfo, error) {
 		return nil, fmt.Errorf("failed to query driver API: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("driver service returned %s", resp.Status)
+	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -179,6 +201,7 @@ func QueryDriver(meta *ProductMeta) (*DriverInfo, error) {
 		IDS     []struct {
 			DownloadInfo struct {
 				Success             string `json:"Success"`
+				IsCRD               string `json:"IsCRD"`
 				Version             string `json:"Version"`
 				Name                string `json:"Name"`
 				DownloadURL         string `json:"DownloadURL"`
@@ -194,10 +217,13 @@ func QueryDriver(meta *ProductMeta) (*DriverInfo, error) {
 	}
 
 	if len(ajax.IDS) == 0 || ajax.IDS[0].DownloadInfo.Success != "1" {
-		return nil, fmt.Errorf("no official WHQL DCH driver found for this GPU model")
+		return nil, fmt.Errorf("no official driver found for the selected GPU and driver branch")
 	}
 
 	rawInfo := ajax.IDS[0].DownloadInfo
+	if fmt.Sprint(meta.ProductTypeID) == "1" && rawInfo.IsCRD != "1" {
+		return nil, fmt.Errorf("NVIDIA returned a non-Studio driver for a Studio request")
+	}
 	nameDecoded, _ := url.QueryUnescape(rawInfo.Name)
 
 	isPro := fmt.Sprint(meta.ProductTypeID) == "3"

@@ -136,10 +136,7 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 		fmt.Printf("Error querying driver: %v\n", err)
 		return
 	}
-	proLabel := "GeForce Driver"
-	if driver.IsQuadroOrPro {
-		proLabel = "Quadro / Enterprise Certified Production Branch Driver"
-	}
+	proLabel := driver.Name
 	fmt.Printf("Latest Driver:   v%s [%s]\n", driver.Version, proLabel)
 	fmt.Printf("Package Size:    %s\n", driver.FileSize)
 	fmt.Printf("Release Date:    %s\n", driver.ReleaseDate)
