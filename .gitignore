@@ -19,3 +19,5 @@ Desktop.ini
 # Python bytecode
 __pycache__/
 *.pyc
+NvidiaDriverTool.exe~
+*.exe~
