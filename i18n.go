@@ -109,12 +109,18 @@ var zhStrings = map[string]string{
 	// Download fallback / rate-limit hints
 	"warn_retry_proxy": "[RETRY] 直连下载失败，正在通过 EdgeMirror 边缘代理重试...",
 	"warn_rate_limit":  "[HINT] 提示: NVIDIA 官方 CDN 对频繁请求有风控限制。若多次失败，请稍等几分钟后再试，避免频繁拉取。",
-	"warn_manual_page": "[BACKUP] 备用渠道: 您也可以前往 NVIDIA 官方驱动检索页手动下载:\r\n         https://www.nvidia.com/en-us/drivers/",
-	"warn_manual_tip":  "[TIP] 在官网手动检索您的显卡型号并下载后，可回到本工具执行【④ 执行驱动安装】。",
+	"warn_manual_page": "[BACKUP] 备用渠道: 请前往 NVIDIA 官方驱动检索页手动下载:\r\n         https://www.nvidia.com/en-us/drivers/",
+	"warn_manual_tip":  "[TIP] 在官网手动检索并下载与上方【官网匹配型号】一致的驱动 (%s, 版本 v%s)，\r\n         下载到系统【下载】目录后，直接点击【④ 执行驱动安装】即可自动识别安装。",
 
 	"warn_stab_only":  "[INFO] 正在单独应用系统稳态配置...",
 	"info_stab_done":  "[SUCCESS] 稳态配置应用完成。",
 	"err_stab_fail":   "[ERROR] 稳态配置应用失败: %v",
+
+	"dlg_pick_driver":  "选择 NVIDIA 驱动安装包",
+	"info_picked":      "[INFO] 已选择本地驱动包: %s",
+	"info_auto_found":  "[INFO] 在【下载】目录自动识别到驱动包: %s",
+	"info_ask_pick":    "[INFO] 未在【下载】目录找到驱动包,请手动选择安装文件...",
+	"err_no_pkg":       "[WARN] 未找到可用的驱动安装包。请先执行【③ 开始拉取驱动】或手动下载。",
 
 	// CLI
 	"cli_no_auto_hint": "\nRun with '--auto' to download and install this driver automatically.",
@@ -191,12 +197,18 @@ var enStrings = map[string]string{
 
 	"warn_retry_proxy": "[RETRY] Direct download failed, retrying via EdgeMirror edge proxy...",
 	"warn_rate_limit":  "[HINT] NVIDIA CDN rate-limits frequent requests. If it keeps failing, wait a few minutes and avoid repeated pulls.",
-	"warn_manual_page": "[BACKUP] Fallback: you can also download manually from NVIDIA's official driver page:\r\n         https://www.nvidia.com/en-us/drivers/",
-	"warn_manual_tip":  "[TIP] After downloading manually from the site, return here and use [4. Install Driver].",
+	"warn_manual_page": "[BACKUP] Fallback: download manually from NVIDIA's official driver page:\r\n         https://www.nvidia.com/en-us/drivers/",
+	"warn_manual_tip":  "[TIP] On that page, search for the model shown above and download the matching driver (%s, v%s)\r\n         into your Downloads folder, then click [4. Install Driver] - it will be detected automatically.",
 
 	"warn_stab_only":  "[INFO] Applying stability tweaks only...",
 	"info_stab_done":  "[SUCCESS] Stability tweaks applied.",
 	"err_stab_fail":   "[ERROR] Failed to apply stability tweaks: %v",
+
+	"dlg_pick_driver":  "Select NVIDIA Driver Installer",
+	"info_picked":      "[INFO] Local driver package selected: %s",
+	"info_auto_found":  "[INFO] Auto-detected driver package in Downloads: %s",
+	"info_ask_pick":    "[INFO] No driver package found in Downloads. Please pick the installer file...",
+	"err_no_pkg":       "[WARN] No usable driver package found. Run [3. Download] first or download manually.",
 
 	"cli_no_auto_hint": "\nRun with '--auto' to download and install this driver automatically.",
 }

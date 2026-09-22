@@ -2,7 +2,11 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 // ExecuteDriverInstaller launches the downloaded NVIDIA installer with clean and silent options
@@ -24,3 +28,87 @@ func ExecuteDriverInstaller(installerPath string, cleanInstall bool, silent bool
 
 	return nil
 }
+
+// FindLatestDriverInDownloads scans the given directory for the most recent
+// NVIDIA driver installer executable. It prefers files whose names look like
+// NVIDIA driver packages and returns "" if none is found.
+func FindLatestDriverInDownloads(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+
+	var bestPath string
+	var bestTime time.Time
+	var bestScore int
+
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		lower := strings.ToLower(name)
+		if !strings.HasSuffix(lower, ".exe") {
+			continue
+		}
+
+		score := scoreDriverName(lower)
+		if score == 0 {
+			continue
+		}
+
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		mt := info.ModTime()
+
+		// Higher score wins; on tie, newer file wins
+		if score > bestScore || (score == bestScore && mt.After(bestTime)) {
+			bestScore = score
+			bestTime = mt
+			bestPath = filepath.Join(dir, name)
+		}
+	}
+	return bestPath
+}
+
+// scoreDriverName rates how likely a file name is an NVIDIA driver installer.
+// 0 = not a candidate; higher = more confident.
+func scoreDriverName(lower string) int {
+	hasNvidia := strings.Contains(lower, "nvidia") ||
+		strings.Contains(lower, "geforce") ||
+		strings.Contains(lower, "quadro") ||
+		strings.Contains(lower, "rtx") ||
+		strings.Contains(lower, "gtx")
+	if !hasNvidia {
+		return 0
+	}
+	score := 1
+	if strings.Contains(lower, "driver") || strings.Contains(lower, "display") ||
+		strings.Contains(lower, "desktop") || strings.Contains(lower, "notebook") ||
+		strings.Contains(lower, "win") {
+		score++
+	}
+	// Typical NVIDIA package names contain a version like 572.60 / 551.23
+	if containsVersionLike(lower) {
+		score++
+	}
+	// Avoid picking our own tool or unrelated NVIDIA utilities
+	if strings.Contains(lower, "nvidiadrivertool") || strings.Contains(lower, "inspector") {
+		return 0
+	}
+	return score
+}
+
+// containsVersionLike reports whether s contains a pattern like "123.45"
+func containsVersionLike(s string) bool {
+	for i := 0; i+4 < len(s); i++ {
+		if isDigit(s[i]) && isDigit(s[i+1]) && isDigit(s[i+2]) && s[i+3] == '.' && isDigit(s[i+4]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDigit(b byte) bool { return b >= '0' && b <= '9' }

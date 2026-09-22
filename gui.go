@@ -14,6 +14,7 @@ var (
 	user32   = syscall.NewLazyDLL("user32.dll")
 	gdi32    = syscall.NewLazyDLL("gdi32.dll")
 	comctl   = syscall.NewLazyDLL("comctl32.dll")
+	comdlg   = syscall.NewLazyDLL("comdlg32.dll")
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 
 	procRegisterClassExW     = user32.NewProc("RegisterClassExW")
@@ -36,6 +37,7 @@ var (
 	procCreateFontW          = gdi32.NewProc("CreateFontW")
 	procSetTextColor         = gdi32.NewProc("SetTextColor")
 	procSetBkMode            = gdi32.NewProc("SetBkMode")
+	procGetOpenFileNameW     = comdlg.NewProc("GetOpenFileNameW")
 )
 
 const (
@@ -590,8 +592,28 @@ func (app *GUIApp) handleInstall() {
 }
 
 func (app *GUIApp) installInternal() bool {
-	if app.downloadedFile == "" {
-		app.appendLog(T("warn_need_down"))
+	installerPath := app.downloadedFile
+
+	// Fallback 1: auto-detect newest NVIDIA driver package in Downloads
+	if installerPath == "" {
+		downloadDir := filepath.Join(os.Getenv("USERPROFILE"), "Downloads")
+		if found := FindLatestDriverInDownloads(downloadDir); found != "" {
+			installerPath = found
+			app.appendLog(fmt.Sprintf(T("info_auto_found"), found))
+		}
+	}
+
+	// Fallback 2: let the user pick the installer file manually
+	if installerPath == "" {
+		app.appendLog(T("info_ask_pick"))
+		installerPath = app.pickDriverFile()
+		if installerPath != "" {
+			app.appendLog(fmt.Sprintf(T("info_picked"), installerPath))
+		}
+	}
+
+	if installerPath == "" {
+		app.appendLog(T("err_no_pkg"))
 		return false
 	}
 
@@ -606,7 +628,7 @@ func (app *GUIApp) installInternal() bool {
 	}
 
 	app.appendLog(fmt.Sprintf(T("log_step_inst"), isClean))
-	err := ExecuteDriverInstaller(app.downloadedFile, isClean, false)
+	err := ExecuteDriverInstaller(installerPath, isClean, false)
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_inst_fail"), err))
 		return false
@@ -614,6 +636,67 @@ func (app *GUIApp) installInternal() bool {
 
 	app.appendLog(T("info_inst_ok"))
 	return true
+}
+
+// pickDriverFile opens a Win32 open-file dialog for choosing an .exe installer.
+// Returns "" if the user cancels.
+func (app *GUIApp) pickDriverFile() string {
+	const ofnAllowMultiSelect = 0x00000200
+	const ofnExplorer = 0x00080000
+	const ofnFileMustExist = 0x00001000
+	const ofnHideReadOnly = 0x00000004
+
+	// Filter string: pairs of "label\x00pattern\x00...\x00\x00"
+	filter := toUTF16("NVIDIA Driver (*.exe)\x00*.exe\x00All Files (*.*)\x00*.*\x00\x00")
+	title := toUTF16(T("dlg_pick_driver"))
+
+	fileBuf := make([]uint16, 1024)
+	fileBuf[0] = 0
+
+	type openFileName struct {
+		LStructSize       uint32
+		HwndOwner         uintptr
+		HInstance         uintptr
+		LpstrFilter       *uint16
+		LpstrCustomFilter *uint16
+		NMaxCustFilter    uint32
+		NFilterIndex      uint32
+		LpstrFile         *uint16
+		NMaxFile          uint32
+		LpstrFileTitle    *uint16
+		NMaxFileTitle     uint32
+		LpstrInitialDir   *uint16
+		LpstrTitle        *uint16
+		Flags             uint32
+		NFileOffset       uint16
+		NFileExtension    uint16
+		LpstrDefExt       *uint16
+		LCustData         uintptr
+		LpfnHook          uintptr
+		LpTemplateName    *uint16
+		PvReserved        uintptr
+		DwReserved        uint32
+		FlagsEx           uint32
+	}
+
+	initialDir := toUTF16(filepath.Join(os.Getenv("USERPROFILE"), "Downloads"))
+
+	var ofn openFileName
+	ofn.LStructSize = uint32(unsafe.Sizeof(ofn))
+	ofn.HwndOwner = app.hwndMain
+	ofn.LpstrFilter = filter
+	ofn.NFilterIndex = 1
+	ofn.LpstrFile = &fileBuf[0]
+	ofn.NMaxFile = uint32(len(fileBuf))
+	ofn.LpstrInitialDir = initialDir
+	ofn.LpstrTitle = title
+	ofn.Flags = ofnExplorer | ofnFileMustExist | ofnHideReadOnly | ofnAllowMultiSelect
+
+	ret, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	if ret == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(fileBuf)
 }
 
 // handleStability applies only the stability tweaks (button 5)
