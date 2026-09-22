@@ -105,6 +105,8 @@ var zhStrings = map[string]string{
 	"warn_tdr":        "[WARN] 稳态注入警告: %v",
 	"err_inst_fail":   "[ERROR] 启动安装程序失败: %v",
 	"info_inst_ok":    "[SUCCESS] NVIDIA 安装向导已成功拉起，请在弹出的界面中完成安装！安装完毕后重启电脑生效。",
+	"info_inst_silent": "[SUCCESS] 已启动静默安装 (全程无窗口,无需人工干预)。安装将在后台完成,完成后建议重启电脑生效。",
+	"info_auto_silent": "[AUTO] 一键全自动部署: 将执行静默安装,全程无需人工干预...",
 
 	// Download fallback / rate-limit hints
 	"warn_retry_proxy": "[RETRY] 直连下载失败，正在通过 EdgeMirror 边缘代理重试...",
@@ -194,6 +196,8 @@ var enStrings = map[string]string{
 	"warn_tdr":        "[WARN] Stability tweak warning: %v",
 	"err_inst_fail":   "[ERROR] Failed to launch installer: %v",
 	"info_inst_ok":    "[SUCCESS] NVIDIA installer launched. Finish it in the popup, then reboot.",
+	"info_inst_silent": "[SUCCESS] Silent install started (no windows, no interaction needed). It finishes in background; reboot afterwards.",
+	"info_auto_silent": "[AUTO] One-click deploy: will install silently with zero interaction...",
 
 	"warn_retry_proxy": "[RETRY] Direct download failed, retrying via EdgeMirror edge proxy...",
 	"warn_rate_limit":  "[HINT] NVIDIA CDN rate-limits frequent requests. If it keeps failing, wait a few minutes and avoid repeated pulls.",

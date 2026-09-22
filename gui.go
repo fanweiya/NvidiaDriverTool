@@ -588,10 +588,12 @@ func (app *GUIApp) downloadInternal() bool {
 func (app *GUIApp) handleInstall() {
 	app.setControlsEnabled(false)
 	defer app.setControlsEnabled(true)
-	app.installInternal()
+	app.installInternal(false)
 }
 
-func (app *GUIApp) installInternal() bool {
+// installInternal resolves the installer path (tool download → Downloads scan →
+// file picker) and launches it. silent=true performs a fully unattended install.
+func (app *GUIApp) installInternal(silent bool) bool {
 	installerPath := app.downloadedFile
 
 	// Fallback 1: auto-detect newest NVIDIA driver package in Downloads
@@ -628,13 +630,17 @@ func (app *GUIApp) installInternal() bool {
 	}
 
 	app.appendLog(fmt.Sprintf(T("log_step_inst"), isClean))
-	err := ExecuteDriverInstaller(installerPath, isClean, false)
+	err := ExecuteDriverInstaller(installerPath, isClean, silent)
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_inst_fail"), err))
 		return false
 	}
 
-	app.appendLog(T("info_inst_ok"))
+	if silent {
+		app.appendLog(T("info_inst_silent"))
+	} else {
+		app.appendLog(T("info_inst_ok"))
+	}
 	return true
 }
 
@@ -723,6 +729,7 @@ func (app *GUIApp) handleAuto() {
 	app.setControlsEnabled(false)
 	defer app.setControlsEnabled(true)
 
+	app.appendLog(T("info_auto_silent"))
 	if !app.detectInternal() {
 		return
 	}
@@ -732,5 +739,6 @@ func (app *GUIApp) handleAuto() {
 	if !app.downloadInternal() {
 		return
 	}
-	app.installInternal()
+	// One-click deploy installs silently for a zero-interaction pipeline
+	app.installInternal(true)
 }
