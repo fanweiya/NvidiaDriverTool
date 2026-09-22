@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,6 +19,10 @@ const (
 
 // FetchMetadata retrieves or loads cached product metadata from NVIDIA
 func FetchMetadata() ([]ProductMeta, error) {
+	return FetchMetadataWithLog(nil)
+}
+
+func FetchMetadataWithLog(log NetworkLog) ([]ProductMeta, error) {
 	// v2 preserves ProductTypeID; old caches cannot distinguish workstation and data center entries.
 	cachePath := filepath.Join(os.TempDir(), "nvidia_meta_cache_v2.json")
 
@@ -37,25 +40,12 @@ func FetchMetadata() ([]ProductMeta, error) {
 	}
 
 	// Fetch directly from NVIDIA official endpoint
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newNvidiaClient(45 * time.Second)
+	defer client.CloseIdleConnections()
 	payload := `{"pt":"0","pst":"0","d2":"0","d4":"0","d5":"0","driverType":"all","sa":"1"}`
-	fullURL := nvidiaMetaURL + url.QueryEscape(payload)
-
-	req, err := http.NewRequest("GET", fullURL, nil)
+	body, err := fetchJSON(client, nvidiaMetaURL+url.QueryEscape(payload), log)
 	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to NVIDIA metadata service: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to fetch NVIDIA metadata: %w", err)
 	}
 
 	var root struct {
@@ -76,6 +66,8 @@ func FetchMetadata() ([]ProductMeta, error) {
 	if len(products) > 0 {
 		cacheBytes, _ := json.Marshal(products)
 		_ = os.WriteFile(cachePath, cacheBytes, 0644)
+	} else {
+		return nil, fmt.Errorf("NVIDIA metadata service returned an empty product database")
 	}
 
 	return products, nil
@@ -153,7 +145,13 @@ func normalizeGPUName(name string) string {
 
 // QueryDriver retrieves download details for a matched product
 func QueryDriver(meta *ProductMeta) (*DriverInfo, error) {
-	return queryDriver(meta, &http.Client{Timeout: 10 * time.Second})
+	return QueryDriverWithLog(meta, nil)
+}
+
+func QueryDriverWithLog(meta *ProductMeta, log NetworkLog) (*DriverInfo, error) {
+	client := newNvidiaClient(45 * time.Second)
+	defer client.CloseIdleConnections()
+	return queryDriver(meta, client, log)
 }
 
 func driverQueryURL(meta *ProductMeta) string {
@@ -170,30 +168,15 @@ func driverQueryURL(meta *ProductMeta) string {
 	return nvidiaAjaxURL + "&" + query.Encode()
 }
 
-func queryDriver(meta *ProductMeta, client *http.Client) (*DriverInfo, error) {
+func queryDriver(meta *ProductMeta, client *http.Client, log ...NetworkLog) (*DriverInfo, error) {
 	if meta == nil {
 		return nil, fmt.Errorf("missing NVIDIA product metadata")
 	}
 	queryURL := driverQueryURL(meta)
 
-	req, err := http.NewRequest("GET", queryURL, nil)
+	body, err := fetchJSON(client, queryURL, log...)
 	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query driver API: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("driver service returned %s", resp.Status)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to query NVIDIA driver: %w", err)
 	}
 
 	var ajax struct {

@@ -773,7 +773,7 @@ func (app *GUIApp) queryInternal() bool {
 
 	app.appendLog(T("log_step_query"))
 	if len(app.productsCache) == 0 {
-		products, err := FetchMetadata()
+		products, err := FetchMetadataWithLog(app.appendLog)
 		if err != nil {
 			app.appendLog(fmt.Sprintf(T("err_meta_fail"), err))
 			return false
@@ -792,7 +792,7 @@ func (app *GUIApp) queryInternal() bool {
 	app.appendLog(fmt.Sprintf(T("info_match_ok"), matched.ProductNameMeta))
 
 	app.appendLog(T("info_querying"))
-	driver, err := QueryDriver(matched)
+	driver, err := QueryDriverWithLog(matched, app.appendLog)
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_query_fail"), err))
 		return false
@@ -829,12 +829,14 @@ func (app *GUIApp) downloadInternal() bool {
 	app.appendLog(fmt.Sprintf(T("log_step_down"), app.driverInfo.FileSize))
 	app.appendLog(fmt.Sprintf(T("info_save_dir"), downloadDir))
 
-	savedPath, err := DownloadDriver(app.driverInfo.DownloadURL, downloadDir, func(pct int, speedMB, currMB, totMB float64) {
+	lastLoggedProgress := -1
+	savedPath, err := DownloadDriverWithLog(app.driverInfo.DownloadURL, downloadDir, func(pct int, speedMB, currMB, totMB float64) {
 		app.setProgress(pct)
-		if pct%10 == 0 || pct == 100 {
+		if pct/10 != lastLoggedProgress || pct == 100 {
+			lastLoggedProgress = pct/10
 			app.appendLog(fmt.Sprintf(T("info_progress"), pct, currMB, totMB, speedMB))
 		}
-	})
+	}, app.appendLog)
 
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_down_fail"), err))

@@ -118,7 +118,8 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 
 	// 2. Query
 	fmt.Println("\n[2/4] Querying NVIDIA official product database...")
-	products, err := FetchMetadata()
+	logNetwork := func(message string) { fmt.Println(message) }
+	products, err := FetchMetadataWithLog(logNetwork)
 	if err != nil {
 		fmt.Printf("Error fetching metadata: %v\n", err)
 		return
@@ -131,7 +132,7 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 	}
 	fmt.Printf("Matched Model:   %s\n", matched.ProductNameMeta)
 
-	driver, err := QueryDriver(matched)
+	driver, err := QueryDriverWithLog(matched, logNetwork)
 	if err != nil {
 		fmt.Printf("Error querying driver: %v\n", err)
 		return
@@ -150,9 +151,9 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 	// 3. Download
 	destDir := filepath.Join(os.Getenv("USERPROFILE"), "Downloads")
 	fmt.Printf("\n[3/4] Downloading driver to %s...\n", destDir)
-	savedFile, err := DownloadDriver(driver.DownloadURL, destDir, func(pct int, speedMB, currMB, totMB float64) {
+	savedFile, err := DownloadDriverWithLog(driver.DownloadURL, destDir, func(pct int, speedMB, currMB, totMB float64) {
 		fmt.Printf("\rProgress: %3d%% (%.1f MB / %.1f MB) | Speed: %.2f MB/s", pct, currMB, totMB, speedMB)
-	})
+	}, func(message string) { fmt.Println("\n" + message) })
 	fmt.Println()
 	if err != nil {
 		fmt.Printf("Download error: %v\n", err)

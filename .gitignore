@@ -2,6 +2,7 @@
 NvidiaDriverTool.exe
 *.exe
 *.downloading
+*.downloading.json
 
 # Go
 *.test

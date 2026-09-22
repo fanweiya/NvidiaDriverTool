@@ -26,14 +26,14 @@ func TestDownloadURLFileNames(t *testing.T) {
 	}
 }
 
-func TestDownloadCreatesDirectoryAndRemovesPartialFiles(t *testing.T) {
+func TestDownloadCreatesDirectoryAndRetainsPartialFiles(t *testing.T) {
 	for _, truncated := range []bool{false, true} {
 		t.Run(map[bool]string{false: "complete", true: "truncated"}[truncated], func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if truncated {
 					w.Header().Set("Content-Length", "100")
 				}
-				w.Write([]byte("test payload"))
+				w.Write([]byte("MZtest payload"))
 			}))
 			defer server.Close()
 			dir := filepath.Join(t.TempDir(), "Downloads")
@@ -51,12 +51,13 @@ func TestDownloadCreatesDirectoryAndRemovesPartialFiles(t *testing.T) {
 					t.Fatalf("download failed: %v", err)
 				}
 				data, err := os.ReadFile(path)
-				if err != nil || string(data) != "test payload" {
+				if err != nil || string(data) != "MZtest payload" {
 					t.Fatalf("unexpected downloaded data: %q, %v", data, err)
 				}
 			}
-			if _, err := os.Stat(filepath.Join(dir, "driver.exe.downloading")); !os.IsNotExist(err) {
-				t.Fatalf("temporary file remains: %v", err)
+			_, statErr := os.Stat(filepath.Join(dir, "driver.exe.downloading"))
+			if (truncated && statErr != nil) || (!truncated && !os.IsNotExist(statErr)) {
+				t.Fatalf("incorrect partial file state: %v", statErr)
 			}
 		})
 	}
