@@ -1,0 +1,32 @@
+#pragma code_page(65001)
+
+1 ICON "app.ico"
+
+1 VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          0x40004L
+FILETYPE        0x1L
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName",      "上海睿钰生物科技有限公司\0"
+            VALUE "FileDescription",  "NVIDIA 官方驱动下载与部署工具\0"
+            VALUE "FileVersion",      "1.0.0.0\0"
+            VALUE "InternalName",     "NvidiaDriverTool.exe\0"
+            VALUE "LegalCopyright",   "Copyright (C) 上海睿钰生物科技有限公司. All rights reserved.\0"
+            VALUE "OriginalFilename", "NvidiaDriverTool.exe\0"
+            VALUE "ProductName",      "NVIDIA 官方驱动下载与部署工具\0"
+            VALUE "ProductVersion",   "1.0.0.0\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

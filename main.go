@@ -1,0 +1,155 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+var (
+	kernel32Main      = syscall.NewLazyDLL("kernel32.dll")
+	procAttachConsole = kernel32Main.NewProc("AttachConsole")
+)
+
+const attachParentProcess = ^uintptr(0)
+
+func main() {
+	// Attach to parent console if run from terminal
+	procAttachConsole.Call(attachParentProcess)
+
+	cliMode := flag.Bool("cli", false, "Run in headless CLI mode")
+	tdrOnly := flag.Bool("tdr-only", false, "Apply TDR 60s registry tweaks and exit")
+	autoMode := flag.Bool("auto", false, "Fully automated detect, query, download, and install")
+	silentInstall := flag.Bool("silent", false, "Execute driver installer silently")
+	customGPU := flag.String("gpu", "", "Manually specify target GPU model (e.g. 'RTX 4000 Ada')")
+	lang := flag.String("lang", "", "UI language: zh (default) or en")
+	flag.Parse()
+
+	if *lang == "en" {
+		SetLang(LangEN)
+	}
+
+	if *tdrOnly {
+		fmt.Println("Applying TDR 60s registry tweaks...")
+		logs, err := ApplyStabilityTweaks()
+		for _, l := range logs {
+			fmt.Println(l)
+		}
+		if err != nil {
+			fmt.Printf("Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Done.")
+		return
+	}
+
+	if *cliMode || *autoMode || *customGPU != "" {
+		runCLI(*autoMode, *silentInstall, *customGPU)
+		return
+	}
+
+	// Default to native Windows GUI
+	StartGUI()
+}
+
+func runCLI(auto bool, silent bool, manualGPU string) {
+	fmt.Println("=========================================================")
+	fmt.Println("  NVIDIA Official Driver Downloader & Deployer v1.0")
+	fmt.Println("  版权所有: 上海睿钰生物科技有限公司")
+	fmt.Println("=========================================================")
+
+	// 1. Detect
+	var gpu *LocalGPUInfo
+	var err error
+	if manualGPU != "" {
+		fmt.Printf("[1/4] Using manually specified GPU: %s\n", manualGPU)
+		gpu = &LocalGPUInfo{
+			Name:          manualGPU,
+			DriverVersion: "Manual Query",
+			Source:        "CLI Flag (--gpu)",
+			NeedsUpgrade:  true,
+		}
+	} else {
+		fmt.Println("[1/4] Detecting local GPU hardware...")
+		gpu, err = DetectLocalGPU()
+		if err != nil {
+			fmt.Printf("Error: %v\n", err)
+			return
+		}
+		fmt.Printf("Detected GPU:    %s\n", gpu.Name)
+		fmt.Printf("Current Driver:  %s\n", gpu.DriverVersion)
+		fmt.Printf("Baseline Check: Needs upgrade = %v (Baseline >= 572.60)\n", gpu.NeedsUpgrade)
+	}
+
+	// 2. Query
+	fmt.Println("\n[2/4] Querying NVIDIA official product database...")
+	products, err := FetchMetadata()
+	if err != nil {
+		fmt.Printf("Error fetching metadata: %v\n", err)
+		return
+	}
+
+	matched, err := MatchGPU(gpu.Name, products)
+	if err != nil {
+		fmt.Printf("Error matching model: %v\n", err)
+		return
+	}
+	fmt.Printf("Matched Model:   %s\n", matched.ProductNameMeta)
+
+	driver, err := QueryDriver(matched)
+	if err != nil {
+		fmt.Printf("Error querying driver: %v\n", err)
+		return
+	}
+	proLabel := "GeForce Driver"
+	if driver.IsQuadroOrPro {
+		proLabel = "Quadro / Enterprise Certified Production Branch Driver"
+	}
+	fmt.Printf("Latest Driver:   v%s [%s]\n", driver.Version, proLabel)
+	fmt.Printf("Package Size:    %s\n", driver.FileSize)
+	fmt.Printf("Release Date:    %s\n", driver.ReleaseDate)
+	fmt.Printf("Official URL:    %s\n", driver.DownloadURL)
+
+	if !auto {
+		fmt.Println("\nRun with '--auto' to download and install this driver automatically.")
+		return
+	}
+
+	// 3. Download
+	destDir := filepath.Join(os.Getenv("USERPROFILE"), "Downloads")
+	fmt.Printf("\n[3/4] Downloading driver to %s...\n", destDir)
+	savedFile, err := DownloadDriver(driver.DownloadURL, destDir, func(pct int, speedMB, currMB, totMB float64) {
+		fmt.Printf("\rProgress: %3d%% (%.1f MB / %.1f MB) | Speed: %.2f MB/s", pct, currMB, totMB, speedMB)
+	})
+	fmt.Println()
+	if err != nil {
+		fmt.Printf("Download error: %v\n", err)
+		fmt.Println(T("warn_rate_limit"))
+		if ShouldSuggestManualPage() {
+			fmt.Println(T("warn_manual_page"))
+			fmt.Println(T("warn_manual_tip"))
+		}
+		return
+	}
+	fmt.Printf("Downloaded file: %s\n", savedFile)
+
+	// 4. Apply TDR
+	fmt.Println("\n[Applying Stability Tweaks]...")
+	logs, err := ApplyStabilityTweaks()
+	for _, l := range logs {
+		fmt.Println(l)
+	}
+	if err != nil {
+		fmt.Printf("Warning: %v\n", err)
+	}
+
+	// 5. Install
+	fmt.Printf("\n[4/4] Executing NVIDIA installer (clean install = true, silent = %v)...\n", silent)
+	if err := ExecuteDriverInstaller(savedFile, true, silent); err != nil {
+		fmt.Printf("Install error: %v\n", err)
+		return
+	}
+	fmt.Println("Installer successfully launched.")
+}

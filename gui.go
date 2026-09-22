@@ -1,0 +1,653 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"syscall"
+	"unsafe"
+)
+
+var (
+	user32   = syscall.NewLazyDLL("user32.dll")
+	gdi32    = syscall.NewLazyDLL("gdi32.dll")
+	comctl   = syscall.NewLazyDLL("comctl32.dll")
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+
+	procRegisterClassExW     = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW      = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW       = user32.NewProc("DefWindowProcW")
+	procGetMessageW          = user32.NewProc("GetMessageW")
+	procTranslateMessage     = user32.NewProc("TranslateMessage")
+	procDispatchMessageW     = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage      = user32.NewProc("PostQuitMessage")
+	procShowWindow           = user32.NewProc("ShowWindow")
+	procUpdateWindow         = user32.NewProc("UpdateWindow")
+	procSendMessageW         = user32.NewProc("SendMessageW")
+	procSetWindowTextW       = user32.NewProc("SetWindowTextW")
+	procEnableWindow         = user32.NewProc("EnableWindow")
+	procLoadIconW            = user32.NewProc("LoadIconW")
+	procGetSysColorBrush     = user32.NewProc("GetSysColorBrush")
+	procInvalidateRect       = user32.NewProc("InvalidateRect")
+	procGetModuleHandleW     = kernel32.NewProc("GetModuleHandleW")
+	procInitCommonControlsEx = comctl.NewProc("InitCommonControlsEx")
+	procCreateFontW          = gdi32.NewProc("CreateFontW")
+	procSetTextColor         = gdi32.NewProc("SetTextColor")
+	procSetBkMode            = gdi32.NewProc("SetBkMode")
+)
+
+const (
+	wmCtlColorStatic   = 0x0138
+	wmSetIcon          = 0x0080
+	iconBig            = 1
+	iconSmall          = 0
+	wsOverlappedWindow = 0x00CF0000
+	wsVisible          = 0x10000000
+	wsChild            = 0x40000000
+	wsBorder           = 0x00800000
+	wsVScroll          = 0x00200000
+	wsTabStop          = 0x00010000
+
+	bsGroupBox     = 0x00000007
+	bsAutoCheckBox = 0x00000003
+	bsPushButton   = 0x00000000
+
+	esMultiline    = 0x0004
+	esAutoVScroll  = 0x0040
+	esReadOnly     = 0x0800
+
+	wmSetFont    = 0x0030
+	wmSetText    = 0x000C
+	wmCommand    = 0x0111
+	wmClose      = 0x0010
+	wmDestroy    = 0x0002
+	wmVScroll    = 0x0115
+
+	bmGetCheck   = 0x00F0
+	bmSetCheck   = 0x00F1
+	bstChecked   = 0x0001
+
+	pbmSetRange  = 0x0401
+	pbmSetPos    = 0x0402
+	emSetSel     = 0x00B1
+	emReplaceSel = 0x00C2
+	sbBottom     = 7
+
+	// Control IDs
+	idBtnDetect    = 1001
+	idBtnQuery     = 1002
+	idBtnDownload  = 1003
+	idBtnInstall   = 1004
+	idBtnAuto      = 1005
+	idChkClean     = 1006
+	idChkTdr       = 1007
+	idBtnStab      = 1008
+	idBtnLang      = 1009
+)
+
+type GUIApp struct {
+	hwndMain       uintptr
+	hwndGpuName    uintptr
+	hwndGpuDriver  uintptr
+	hwndGpuStatus  uintptr
+	hwndMatchModel uintptr
+	hwndMatchVer   uintptr
+	hwndMatchSize  uintptr
+	hwndChkClean   uintptr
+	hwndChkTdr     uintptr
+	hwndProgressBar uintptr
+	hwndLogEdit    uintptr
+	hwndBtnDetect  uintptr
+	hwndBtnQuery   uintptr
+	hwndBtnDown    uintptr
+	hwndBtnInst    uintptr
+	hwndBtnStab    uintptr
+	hwndBtnAuto    uintptr
+	hwndBtnLang    uintptr
+	hwndGroupLocal uintptr
+	hwndGroupMatch uintptr
+	hwndGroupOpts  uintptr
+	hwndLblGpuModel    uintptr
+	hwndLblGpuDriver   uintptr
+	hwndLblGpuBaseline uintptr
+	hwndLblMatchModel  uintptr
+	hwndLblMatchVer    uintptr
+	hwndLblMatchSize   uintptr
+	hFont          uintptr
+	hFontBold      uintptr
+
+	mu             sync.Mutex
+	detectedGPU    *LocalGPUInfo
+	matchedMeta    *ProductMeta
+	driverInfo     *DriverInfo
+	downloadedFile string
+	productsCache  []ProductMeta
+}
+
+var globalApp *GUIApp
+
+func toUTF16(s string) *uint16 {
+	ptr, _ := syscall.UTF16PtrFromString(s)
+	return ptr
+}
+
+func (app *GUIApp) appendLog(msg string) {
+	fmt.Println(msg)
+	if app.hwndLogEdit == 0 {
+		return
+	}
+	text := msg + "\r\n"
+	textPtr := toUTF16(text)
+	procSendMessageW.Call(app.hwndLogEdit, emSetSel, ^uintptr(0), ^uintptr(0))
+	procSendMessageW.Call(app.hwndLogEdit, emReplaceSel, 0, uintptr(unsafe.Pointer(textPtr)))
+	procSendMessageW.Call(app.hwndLogEdit, wmVScroll, sbBottom, 0)
+}
+
+func (app *GUIApp) setStatus(hwnd uintptr, text string) {
+	procSetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(toUTF16(text))))
+	procInvalidateRect.Call(hwnd, 0, 1)
+}
+
+func (app *GUIApp) setProgress(percent int) {
+	procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, uintptr(percent), 0)
+}
+
+func (app *GUIApp) setControlsEnabled(enabled bool) {
+	flag := uintptr(0)
+	if enabled {
+		flag = 1
+	}
+	procEnableWindow.Call(app.hwndBtnDetect, flag)
+	procEnableWindow.Call(app.hwndBtnQuery, flag)
+	procEnableWindow.Call(app.hwndBtnDown, flag)
+	procEnableWindow.Call(app.hwndBtnInst, flag)
+	procEnableWindow.Call(app.hwndBtnStab, flag)
+	procEnableWindow.Call(app.hwndBtnAuto, flag)
+}
+
+// relocalize refreshes all static UI text after a language switch
+func (app *GUIApp) relocalize() {
+	procSetWindowTextW.Call(app.hwndMain, uintptr(unsafe.Pointer(toUTF16(T("win_title")))))
+	app.setStatus(app.hwndGroupLocal, T("group_local"))
+	app.setStatus(app.hwndGroupMatch, T("group_match"))
+	app.setStatus(app.hwndGroupOpts, T("group_options"))
+
+	app.setStatus(app.hwndLblGpuModel, T("lbl_gpu_model"))
+	app.setStatus(app.hwndLblGpuDriver, T("lbl_gpu_driver"))
+	app.setStatus(app.hwndLblGpuBaseline, T("lbl_gpu_baseline"))
+	app.setStatus(app.hwndLblMatchModel, T("lbl_match_model"))
+	app.setStatus(app.hwndLblMatchVer, T("lbl_match_ver"))
+	app.setStatus(app.hwndLblMatchSize, T("lbl_match_size"))
+
+	app.setStatus(app.hwndChkClean, T("chk_clean"))
+	app.setStatus(app.hwndChkTdr, T("chk_tdr"))
+
+	app.setStatus(app.hwndBtnDetect, T("btn_detect"))
+	app.setStatus(app.hwndBtnQuery, T("btn_query"))
+	app.setStatus(app.hwndBtnDown, T("btn_download"))
+	app.setStatus(app.hwndBtnInst, T("btn_install"))
+	app.setStatus(app.hwndBtnStab, T("btn_stab"))
+	app.setStatus(app.hwndBtnAuto, T("btn_auto"))
+	app.setStatus(app.hwndBtnLang, T("btn_lang"))
+}
+
+func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
+	switch msg {
+	case wmCommand:
+		ctrlID := int(wParam & 0xFFFF)
+		if globalApp != nil {
+			switch ctrlID {
+			case idBtnDetect:
+				go globalApp.handleDetect()
+			case idBtnQuery:
+				go globalApp.handleQuery()
+			case idBtnDownload:
+				go globalApp.handleDownload()
+			case idBtnInstall:
+				go globalApp.handleInstall()
+			case idBtnStab:
+				go globalApp.handleStability()
+			case idBtnAuto:
+				go globalApp.handleAuto()
+			case idBtnLang:
+				globalApp.toggleLanguage()
+			}
+		}
+		return 0
+	case wmCtlColorStatic:
+		hdc := wParam
+		ctl := lParam
+		brush, _, _ := procGetSysColorBrush.Call(15) // COLOR_BTNFACE
+		procSetBkMode.Call(hdc, 1)                  // TRANSPARENT
+
+		if globalApp != nil {
+			switch ctl {
+			case globalApp.hwndGpuStatus:
+				gpu := globalApp.detectedGPU
+				if gpu != nil {
+					if !gpu.NeedsUpgrade {
+						procSetTextColor.Call(hdc, uintptr(0x00289600)) // green
+					} else {
+						procSetTextColor.Call(hdc, uintptr(0x001414DC)) // red
+					}
+				} else {
+					procSetTextColor.Call(hdc, uintptr(0x00646464))
+				}
+				return brush
+			case globalApp.hwndGpuDriver:
+				gpu := globalApp.detectedGPU
+				if gpu != nil {
+					if !gpu.NeedsUpgrade {
+						procSetTextColor.Call(hdc, uintptr(0x00289600))
+					} else {
+						procSetTextColor.Call(hdc, uintptr(0x001414DC))
+					}
+				}
+				return brush
+			case globalApp.hwndMatchVer:
+				procSetTextColor.Call(hdc, uintptr(0x00CC6600)) // tech blue
+				return brush
+			case globalApp.hwndGpuName:
+				procSetTextColor.Call(hdc, uintptr(0x002D1E14)) // dark charcoal
+				return brush
+			case globalApp.hwndMatchModel:
+				procSetTextColor.Call(hdc, uintptr(0x005A780A)) // emerald cyan
+				return brush
+			case globalApp.hwndLogEdit:
+				whiteBrush, _, _ := procGetSysColorBrush.Call(5)
+				procSetBkMode.Call(hdc, 2)                      // OPAQUE
+				procSetTextColor.Call(hdc, uintptr(0x001E1E1E)) // dark charcoal
+				return whiteBrush
+			}
+		}
+		return brush
+	case wmClose:
+		procPostQuitMessage.Call(0)
+		return 0
+	case wmDestroy:
+		procPostQuitMessage.Call(0)
+		return 0
+	}
+	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+	return r
+}
+
+func (app *GUIApp) createChildControl(class, text string, style uint32, x, y, w, h int, id int) uintptr {
+	hInstance, _, _ := procGetModuleHandleW.Call(0)
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(toUTF16(class))),
+		uintptr(unsafe.Pointer(toUTF16(text))),
+		uintptr(style),
+		uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+		app.hwndMain,
+		uintptr(id),
+		hInstance,
+		0,
+	)
+	if app.hFont != 0 {
+		procSendMessageW.Call(hwnd, wmSetFont, app.hFont, 1)
+	}
+	return hwnd
+}
+
+// StartGUI initializes and runs the native Windows GUI event loop
+func StartGUI() {
+	runtime.LockOSThread()
+
+	var icex struct {
+		DwSize uint32
+		DwICC  uint32
+	}
+	icex.DwSize = uint32(unsafe.Sizeof(icex))
+	icex.DwICC = 0x00000020 // ICC_PROGRESS_CLASS
+	procInitCommonControlsEx.Call(uintptr(unsafe.Pointer(&icex)))
+
+	hInstance, _, _ := procGetModuleHandleW.Call(0)
+	className := toUTF16("NvidiaDriverToolMainWin")
+	windowTitle := toUTF16(T("win_title"))
+
+	var wc struct {
+		CbSize        uint32
+		Style         uint32
+		LpfnWndProc   uintptr
+		CbClsExtra    int32
+		CbWndExtra    int32
+		HInstance     uintptr
+		HIcon         uintptr
+		HCursor       uintptr
+		HbrBackground uintptr
+		LpszMenuName  *uint16
+		LpszClassName *uint16
+		HIconSm       uintptr
+	}
+	hIcon, _, _ := procLoadIconW.Call(hInstance, uintptr(1))
+
+	wc.CbSize = uint32(unsafe.Sizeof(wc))
+	wc.LpfnWndProc = syscall.NewCallback(wndProc)
+	wc.HInstance = hInstance
+	wc.LpszClassName = className
+	wc.HbrBackground = 16 // COLOR_BTNFACE + 1
+	wc.HIcon = hIcon
+	wc.HIconSm = hIcon
+
+	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	hFont, _, _ := procCreateFontW.Call(
+		uintptr(16), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0,
+		uintptr(unsafe.Pointer(toUTF16("Microsoft YaHei"))),
+	)
+	hFontBold, _, _ := procCreateFontW.Call(
+		uintptr(16), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 0, 0,
+		uintptr(unsafe.Pointer(toUTF16("Microsoft YaHei"))),
+	)
+
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(className)),
+		uintptr(unsafe.Pointer(windowTitle)),
+		wsOverlappedWindow&^0x00040000&^0x00010000, // no resize/maximize
+		100, 100, 800, 680,
+		0, 0, hInstance, 0,
+	)
+
+	if hIcon != 0 {
+		procSendMessageW.Call(hwnd, wmSetIcon, iconBig, hIcon)
+		procSendMessageW.Call(hwnd, wmSetIcon, iconSmall, hIcon)
+	}
+
+	app := &GUIApp{
+		hwndMain:  hwnd,
+		hFont:     hFont,
+		hFontBold: hFontBold,
+	}
+	globalApp = app
+
+	// Group 1: Local GPU & Status
+	app.hwndGroupLocal = app.createChildControl("BUTTON", T("group_local"), wsVisible|wsChild|bsGroupBox, 15, 10, 750, 110, 0)
+	app.hwndLblGpuModel = app.createChildControl("STATIC", T("lbl_gpu_model"), wsVisible|wsChild, 30, 35, 110, 20, 0)
+	app.hwndGpuName = app.createChildControl("STATIC", T("st_detecting"), wsVisible|wsChild, 145, 35, 590, 20, 0)
+	app.hwndLblGpuDriver = app.createChildControl("STATIC", T("lbl_gpu_driver"), wsVisible|wsChild, 30, 60, 110, 20, 0)
+	app.hwndGpuDriver = app.createChildControl("STATIC", T("st_wait_detect"), wsVisible|wsChild, 145, 60, 590, 20, 0)
+	app.hwndLblGpuBaseline = app.createChildControl("STATIC", T("lbl_gpu_baseline"), wsVisible|wsChild, 30, 85, 110, 20, 0)
+	app.hwndGpuStatus = app.createChildControl("STATIC", T("st_baseline"), wsVisible|wsChild, 145, 85, 590, 20, 0)
+	procSendMessageW.Call(app.hwndGpuStatus, wmSetFont, app.hFontBold, 1)
+
+	// Group 2: NVIDIA Official Match
+	app.hwndGroupMatch = app.createChildControl("BUTTON", T("group_match"), wsVisible|wsChild|bsGroupBox, 15, 130, 750, 115, 0)
+	app.hwndLblMatchModel = app.createChildControl("STATIC", T("lbl_match_model"), wsVisible|wsChild, 30, 155, 110, 20, 0)
+	app.hwndMatchModel = app.createChildControl("STATIC", T("st_wait_query"), wsVisible|wsChild, 145, 155, 590, 20, 0)
+	app.hwndLblMatchVer = app.createChildControl("STATIC", T("lbl_match_ver"), wsVisible|wsChild, 30, 180, 110, 20, 0)
+	app.hwndMatchVer = app.createChildControl("STATIC", "---", wsVisible|wsChild, 145, 180, 590, 20, 0)
+	procSendMessageW.Call(app.hwndMatchVer, wmSetFont, app.hFontBold, 1)
+	app.hwndLblMatchSize = app.createChildControl("STATIC", T("lbl_match_size"), wsVisible|wsChild, 30, 205, 110, 20, 0)
+	app.hwndMatchSize = app.createChildControl("STATIC", "---", wsVisible|wsChild, 145, 205, 590, 20, 0)
+
+	// Group 3: Deployment Options
+	app.hwndGroupOpts = app.createChildControl("BUTTON", T("group_options"), wsVisible|wsChild|bsGroupBox, 15, 255, 750, 60, 0)
+	app.hwndChkClean = app.createChildControl("BUTTON", T("chk_clean"),
+		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 30, 280, 420, 20, idChkClean)
+	procSendMessageW.Call(app.hwndChkClean, bmSetCheck, bstChecked, 0)
+
+	app.hwndChkTdr = app.createChildControl("BUTTON", T("chk_tdr"),
+		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 460, 280, 290, 20, idChkTdr)
+	procSendMessageW.Call(app.hwndChkTdr, bmSetCheck, bstChecked, 0)
+
+	// Progress Bar
+	app.hwndProgressBar = app.createChildControl("msctls_progress32", "", wsVisible|wsChild, 15, 325, 750, 22, 0)
+	procSendMessageW.Call(app.hwndProgressBar, pbmSetRange, 0, (100<<16)|0)
+
+	// Log Box
+	app.hwndLogEdit = app.createChildControl("EDIT", "",
+		wsVisible|wsChild|wsBorder|esMultiline|esAutoVScroll|esReadOnly|wsVScroll,
+		15, 355, 750, 190, 0)
+
+	// Control Buttons (6 across) + language toggle at top-right
+	bw, gap := 118, 6
+	y := 560
+	app.hwndBtnDetect = app.createChildControl("BUTTON", T("btn_detect"), wsVisible|wsChild|wsTabStop|bsPushButton, 15, y, bw, 42, idBtnDetect)
+	app.hwndBtnQuery = app.createChildControl("BUTTON", T("btn_query"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*1, y, bw, 42, idBtnQuery)
+	app.hwndBtnDown = app.createChildControl("BUTTON", T("btn_download"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*2, y, bw, 42, idBtnDownload)
+	app.hwndBtnInst = app.createChildControl("BUTTON", T("btn_install"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*3, y, bw, 42, idBtnInstall)
+	app.hwndBtnStab = app.createChildControl("BUTTON", T("btn_stab"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*4, y, bw, 42, idBtnStab)
+	app.hwndBtnAuto = app.createChildControl("BUTTON", T("btn_auto"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*5, y, 765-(15+(bw+gap)*5)+15, 42, idBtnAuto)
+
+	app.hwndBtnLang = app.createChildControl("BUTTON", T("btn_lang"), wsVisible|wsChild|wsTabStop|bsPushButton, 690, 8, 75, 18, idBtnLang)
+
+	procShowWindow.Call(hwnd, 5) // SW_SHOW
+	procUpdateWindow.Call(hwnd)
+
+	app.appendLog(T("log_banner1"))
+	app.appendLog(T("log_title"))
+	app.appendLog(T("log_copyright"))
+	app.appendLog(T("log_support"))
+	app.appendLog(T("log_banner1"))
+
+	go app.handleDetect()
+
+	// Message Loop
+	var msg struct {
+		Hwnd    uintptr
+		Message uint32
+		WParam  uintptr
+		LParam  uintptr
+		Time    uint32
+		Pt      struct{ X, Y int32 }
+	}
+
+	for {
+		ret, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
+		if ret == 0 || int32(ret) == -1 {
+			break
+		}
+		procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+	}
+}
+
+// toggleLanguage switches between Chinese and English and refreshes UI text
+func (app *GUIApp) toggleLanguage() {
+	if currentLang == LangZH {
+		SetLang(LangEN)
+	} else {
+		SetLang(LangZH)
+	}
+	app.relocalize()
+}
+
+func (app *GUIApp) handleDetect() {
+	app.setControlsEnabled(false)
+	defer app.setControlsEnabled(true)
+	app.detectInternal()
+}
+
+func (app *GUIApp) detectInternal() bool {
+	app.appendLog(T("log_step_detect"))
+	info, err := DetectLocalGPU()
+	if err != nil {
+		app.appendLog(fmt.Sprintf(T("err_detect_fail"), err))
+		app.setStatus(app.hwndGpuName, T("err_no_gpu"))
+		return false
+	}
+
+	app.detectedGPU = info
+	app.setStatus(app.hwndGpuName, fmt.Sprintf("%s (%s)", info.Name, info.Source))
+
+	verText := info.DriverVersion
+	if verText == "" {
+		verText = "N/A"
+	}
+	app.setStatus(app.hwndGpuDriver, verText)
+
+	if info.NeedsUpgrade {
+		app.setStatus(app.hwndGpuStatus, T("st_ver_low"))
+		app.appendLog(fmt.Sprintf(T("warn_low_ver"), verText))
+	} else {
+		app.setStatus(app.hwndGpuStatus, T("st_ver_ok"))
+		app.appendLog(fmt.Sprintf(T("info_ver_ok"), verText))
+	}
+	return true
+}
+
+func (app *GUIApp) handleQuery() {
+	app.setControlsEnabled(false)
+	defer app.setControlsEnabled(true)
+	app.queryInternal()
+}
+
+func (app *GUIApp) queryInternal() bool {
+	if app.detectedGPU == nil {
+		app.appendLog(T("warn_need_detect"))
+		return false
+	}
+
+	app.appendLog(T("log_step_query"))
+	if len(app.productsCache) == 0 {
+		products, err := FetchMetadata()
+		if err != nil {
+			app.appendLog(fmt.Sprintf(T("err_meta_fail"), err))
+			return false
+		}
+		app.productsCache = products
+	}
+	app.appendLog(fmt.Sprintf(T("info_meta_ok"), len(app.productsCache)))
+
+	matched, err := MatchGPU(app.detectedGPU.Name, app.productsCache)
+	if err != nil {
+		app.appendLog(fmt.Sprintf(T("err_match_fail"), err))
+		return false
+	}
+	app.matchedMeta = matched
+	app.setStatus(app.hwndMatchModel, matched.ProductNameMeta)
+	app.appendLog(fmt.Sprintf(T("info_match_ok"), matched.ProductNameMeta))
+
+	app.appendLog(T("info_querying"))
+	driver, err := QueryDriver(matched)
+	if err != nil {
+		app.appendLog(fmt.Sprintf(T("err_query_fail"), err))
+		return false
+	}
+	app.driverInfo = driver
+
+	proTag := T("tag_geforce")
+	if driver.IsQuadroOrPro {
+		proTag = T("tag_pro")
+	}
+	app.setStatus(app.hwndMatchVer, fmt.Sprintf("v%s (%s)", driver.Version, proTag))
+	app.setStatus(app.hwndMatchSize, fmt.Sprintf("%s | %s", driver.FileSize, driver.ReleaseDate))
+
+	app.appendLog(fmt.Sprintf(T("info_driver_ok"), driver.Version, proTag))
+	app.appendLog(fmt.Sprintf(T("info_url"), driver.DownloadURL))
+	return true
+}
+
+func (app *GUIApp) handleDownload() {
+	app.setControlsEnabled(false)
+	defer app.setControlsEnabled(true)
+	app.downloadInternal()
+}
+
+func (app *GUIApp) downloadInternal() bool {
+	if app.driverInfo == nil {
+		app.appendLog(T("warn_need_query"))
+		return false
+	}
+
+	downloadDir := filepath.Join(os.Getenv("USERPROFILE"), "Downloads")
+	_ = os.MkdirAll(downloadDir, 0755)
+
+	app.appendLog(fmt.Sprintf(T("log_step_down"), app.driverInfo.FileSize))
+	app.appendLog(fmt.Sprintf(T("info_save_dir"), downloadDir))
+
+	savedPath, err := DownloadDriver(app.driverInfo.DownloadURL, downloadDir, func(pct int, speedMB, currMB, totMB float64) {
+		app.setProgress(pct)
+		if pct%10 == 0 || pct == 100 {
+			app.appendLog(fmt.Sprintf(T("info_progress"), pct, currMB, totMB, speedMB))
+		}
+	})
+
+	if err != nil {
+		app.appendLog(fmt.Sprintf(T("err_down_fail"), err))
+		app.appendLog(T("warn_rate_limit"))
+		if ShouldSuggestManualPage() {
+			app.appendLog(T("warn_manual_page"))
+			app.appendLog(T("warn_manual_tip"))
+		}
+		return false
+	}
+
+	app.downloadedFile = savedPath
+	app.appendLog(fmt.Sprintf(T("info_down_ok"), savedPath))
+	return true
+}
+
+func (app *GUIApp) handleInstall() {
+	app.setControlsEnabled(false)
+	defer app.setControlsEnabled(true)
+	app.installInternal()
+}
+
+func (app *GUIApp) installInternal() bool {
+	if app.downloadedFile == "" {
+		app.appendLog(T("warn_need_down"))
+		return false
+	}
+
+	resClean, _, _ := procSendMessageW.Call(app.hwndChkClean, bmGetCheck, 0, 0)
+	isClean := resClean == bstChecked
+
+	resTdr, _, _ := procSendMessageW.Call(app.hwndChkTdr, bmGetCheck, 0, 0)
+	isTdr := resTdr == bstChecked
+
+	if isTdr {
+		app.applyStability()
+	}
+
+	app.appendLog(fmt.Sprintf(T("log_step_inst"), isClean))
+	err := ExecuteDriverInstaller(app.downloadedFile, isClean, false)
+	if err != nil {
+		app.appendLog(fmt.Sprintf(T("err_inst_fail"), err))
+		return false
+	}
+
+	app.appendLog(T("info_inst_ok"))
+	return true
+}
+
+// handleStability applies only the stability tweaks (button 5)
+func (app *GUIApp) handleStability() {
+	app.setControlsEnabled(false)
+	defer app.setControlsEnabled(true)
+	app.applyStability()
+}
+
+func (app *GUIApp) applyStability() {
+	app.appendLog(T("info_tdr_apply"))
+	logs, err := ApplyStabilityTweaks()
+	for _, l := range logs {
+		app.appendLog(l)
+	}
+	if err != nil {
+		app.appendLog(fmt.Sprintf(T("warn_tdr"), err))
+	} else {
+		app.appendLog(T("info_stab_done"))
+	}
+}
+
+func (app *GUIApp) handleAuto() {
+	app.setControlsEnabled(false)
+	defer app.setControlsEnabled(true)
+
+	if !app.detectInternal() {
+		return
+	}
+	if !app.queryInternal() {
+		return
+	}
+	if !app.downloadInternal() {
+		return
+	}
+	app.installInternal()
+}
