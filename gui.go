@@ -8,6 +8,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -903,13 +904,12 @@ func (app *GUIApp) pickDriverFile() string {
 
 // showOpenFileDialog must be called on the GUI thread.
 func (app *GUIApp) showOpenFileDialog() string {
-	const ofnAllowMultiSelect = 0x00000200
 	const ofnExplorer = 0x00080000
 	const ofnFileMustExist = 0x00001000
 	const ofnHideReadOnly = 0x00000004
 
 	// Filter string: pairs of "label\x00pattern\x00...\x00\x00"
-	filter := toUTF16("NVIDIA Driver (*.exe)\x00*.exe\x00All Files (*.*)\x00*.*\x00\x00")
+	filter := utf16.Encode([]rune("NVIDIA Driver (*.exe)\x00*.exe\x00All Files (*.*)\x00*.*\x00\x00"))
 	title := toUTF16(T("dlg_pick_driver"))
 
 	fileBuf := make([]uint16, 1024)
@@ -946,13 +946,13 @@ func (app *GUIApp) showOpenFileDialog() string {
 	var ofn openFileName
 	ofn.LStructSize = uint32(unsafe.Sizeof(ofn))
 	ofn.HwndOwner = app.hwndMain
-	ofn.LpstrFilter = filter
+	ofn.LpstrFilter = &filter[0]
 	ofn.NFilterIndex = 1
 	ofn.LpstrFile = &fileBuf[0]
 	ofn.NMaxFile = uint32(len(fileBuf))
 	ofn.LpstrInitialDir = initialDir
 	ofn.LpstrTitle = title
-	ofn.Flags = ofnExplorer | ofnFileMustExist | ofnHideReadOnly | ofnAllowMultiSelect
+	ofn.Flags = ofnExplorer | ofnFileMustExist | ofnHideReadOnly
 
 	ret, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
 	if ret == 0 {

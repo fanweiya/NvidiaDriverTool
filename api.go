@@ -20,7 +20,8 @@ const (
 
 // FetchMetadata retrieves or loads cached product metadata from NVIDIA
 func FetchMetadata() ([]ProductMeta, error) {
-	cachePath := filepath.Join(os.TempDir(), "nvidia_meta_cache.json")
+	// v2 preserves ProductTypeID; old caches cannot distinguish workstation and data center entries.
+	cachePath := filepath.Join(os.TempDir(), "nvidia_meta_cache_v2.json")
 
 	// Try reading fresh cache (valid for 24 hours)
 	if fi, err := os.Stat(cachePath); err == nil {
@@ -82,14 +83,28 @@ func FetchMetadata() ([]ProductMeta, error) {
 
 // MatchGPU matches a local GPU name against the NVIDIA product database
 func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
-	clean := regexp.MustCompile(`(?i)(nvidia|geforce|graphics|display|adapter)`).ReplaceAllString(rawName, "")
-	words := strings.Fields(clean)
+	clean := normalizeGPUName(rawName)
+	if clean == "" {
+		return nil, fmt.Errorf("empty GPU model")
+	}
+	var best *ProductMeta
+	bestScore := -1
+	ambiguous := false
+	workstation := !strings.Contains(strings.ToLower(rawName), "geforce") &&
+		(strings.Contains(clean, "rtx") || strings.Contains(clean, "quadro")) &&
+		!strings.Contains(clean, "server")
 
-	var primaryCandidates []ProductMeta
-	var secondaryCandidates []ProductMeta
-
-	for _, p := range products {
+	for i := range products {
+		p := &products[i]
 		nameLower := strings.ToLower(p.ProductNameMeta)
+		parts := strings.Split(p.ProductNameMeta, "|")
+		if len(parts) != 3 {
+			continue
+		}
+		// Desktop RTX/Quadro searches must use the workstation category, not Data Center.
+		if workstation && fmt.Sprint(p.ProductTypeID) != "3" && fmt.Sprint(p.ProductTypeID) != "1" {
+			continue
+		}
 
 		// Filter out laptop/notebook variants for industrial desktop workstations
 		if strings.Contains(nameLower, "notebook") || strings.Contains(nameLower, "laptop") {
@@ -101,33 +116,39 @@ func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
 			continue
 		}
 
-		// Check keyword matches
-		allMatch := true
-		for _, w := range words {
-			if !strings.Contains(nameLower, strings.ToLower(w)) {
-				allMatch = false
-				break
-			}
+		// Match only the model segment, with token boundaries, not the series label.
+		model := normalizeGPUName(parts[1])
+		if model != clean && !strings.HasPrefix(model, clean+" ") {
+			continue
 		}
-
-		if allMatch {
-			// Prioritize desktop workstation / full series match
-			if strings.Contains(nameLower, "windows 11") {
-				primaryCandidates = append(primaryCandidates, p)
-			} else {
-				secondaryCandidates = append(secondaryCandidates, p)
-			}
+		score := 0
+		if model == clean {
+			score += 10
+		}
+		if strings.Contains(nameLower, "windows 11") {
+			score++
+		}
+		if score > bestScore {
+			best, bestScore, ambiguous = p, score, false
+		} else if score == bestScore && (fmt.Sprint(p.ProductFamilyID) != fmt.Sprint(best.ProductFamilyID) ||
+			fmt.Sprint(p.ProductSeriesID) != fmt.Sprint(best.ProductSeriesID)) {
+			ambiguous = true
 		}
 	}
 
-	if len(primaryCandidates) > 0 {
-		return &primaryCandidates[0], nil
+	if ambiguous {
+		return nil, fmt.Errorf("multiple NVIDIA models match '%s'; specify the full GPU model", rawName)
 	}
-	if len(secondaryCandidates) > 0 {
-		return &secondaryCandidates[0], nil
+	if best != nil {
+		return best, nil
 	}
 
 	return nil, fmt.Errorf("could not match GPU '%s' with official NVIDIA database", rawName)
+}
+
+func normalizeGPUName(name string) string {
+	name = regexp.MustCompile(`(?i)\b(nvidia|geforce|graphics|display|adapter)\b`).ReplaceAllString(name, "")
+	return strings.Join(strings.Fields(strings.ToLower(name)), " ")
 }
 
 // QueryDriver retrieves download details for a matched product
@@ -179,11 +200,7 @@ func QueryDriver(meta *ProductMeta) (*DriverInfo, error) {
 	rawInfo := ajax.IDS[0].DownloadInfo
 	nameDecoded, _ := url.QueryUnescape(rawInfo.Name)
 
-	isPro := strings.Contains(strings.ToLower(meta.ProductNameMeta), "rtx") &&
-		(strings.Contains(strings.ToLower(meta.ProductNameMeta), "pro") ||
-			strings.Contains(strings.ToLower(meta.ProductNameMeta), "quadro") ||
-			strings.Contains(strings.ToLower(meta.ProductNameMeta), "ada generation") ||
-			strings.Contains(strings.ToLower(meta.ProductNameMeta), "rtx a"))
+	isPro := fmt.Sprint(meta.ProductTypeID) == "3"
 
 	return &DriverInfo{
 		Version:       rawInfo.Version,

@@ -1,0 +1,72 @@
+package main
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestMatchGPUWorkstationCategory(t *testing.T) {
+	products := []ProductMeta{
+		{ProductTypeID: 7, ProductSeriesID: 119, ProductFamilyID: 1112, OperatingSystemID: 135, ProductNameMeta: "RTX-Series | NVIDIA RTX PRO 4000 Blackwell | Windows 11"},
+		{ProductTypeID: 3, ProductSeriesID: 132, ProductFamilyID: 1093, OperatingSystemID: 135, ProductNameMeta: "NVIDIA RTX PRO Series | NVIDIA RTX PRO 4000 Blackwell SFF Edition | Windows 11"},
+		{ProductTypeID: 3, ProductSeriesID: 134, ProductFamilyID: 1084, OperatingSystemID: 135, ProductNameMeta: "NVIDIA RTX PRO Series (Notebooks) | NVIDIA RTX PRO 4000 Blackwell Laptop GPU | Windows 11"},
+		{ProductTypeID: 3, ProductSeriesID: 132, ProductFamilyID: 1083, OperatingSystemID: 57, ProductNameMeta: "NVIDIA RTX PRO Series | NVIDIA RTX PRO 4000 Blackwell | Windows 10 64-bit"},
+		{ProductTypeID: float64(3), ProductSeriesID: 132, ProductFamilyID: 1083, OperatingSystemID: 135, ProductNameMeta: "NVIDIA RTX PRO Series | NVIDIA RTX PRO 4000 Blackwell | Windows 11"},
+	}
+	// Metadata comes from a map, so selection must not depend on iteration order.
+	for i := 0; i < len(products); i++ {
+		got, err := MatchGPU("NVIDIA RTX PRO 4000 Blackwell", products)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(got.ProductFamilyID) != "1083" || fmt.Sprint(got.OperatingSystemID) != "135" {
+			t.Fatalf("incorrect match: %+v", got)
+		}
+		products = append(products[1:], products[0])
+	}
+	got, err := MatchGPU("NVIDIA RTX PRO 4000 Blackwell SFF Edition", products)
+	if err != nil || fmt.Sprint(got.ProductFamilyID) != "1093" {
+		t.Fatalf("SFF match = %+v, %v", got, err)
+	}
+}
+
+func TestMatchGPURejectsWrongOrAmbiguousModels(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      string
+		products []ProductMeta
+	}{
+		{"data center only", "RTX PRO 4000 Blackwell", []ProductMeta{{ProductTypeID: 7, ProductNameMeta: "RTX-Series | NVIDIA RTX PRO 4000 Blackwell | Windows 11"}}},
+		{"legacy metadata", "RTX PRO 4000 Blackwell", []ProductMeta{{ProductNameMeta: "RTX-Series | NVIDIA RTX PRO 4000 Blackwell | Windows 11"}}},
+		{"empty model", "NVIDIA", []ProductMeta{{ProductTypeID: 3, ProductNameMeta: "NVIDIA RTX PRO Series | NVIDIA RTX PRO 4000 Blackwell | Windows 11"}}},
+		{"number substring", "RTX A400", []ProductMeta{{ProductTypeID: 3, ProductNameMeta: "NVIDIA RTX Series | NVIDIA RTX A4000 | Windows 11"}}},
+		{"series keyword", "RTX PRO 4000 Blackwell", []ProductMeta{{ProductTypeID: 3, ProductNameMeta: "NVIDIA RTX PRO Series | NVIDIA RTX 4000 Blackwell | Windows 11"}}},
+		{"ambiguous variants", "RTX PRO 4000", []ProductMeta{
+			{ProductTypeID: 3, ProductFamilyID: 1083, ProductNameMeta: "NVIDIA RTX PRO Series | NVIDIA RTX PRO 4000 Blackwell | Windows 11"},
+			{ProductTypeID: 3, ProductFamilyID: 1093, ProductNameMeta: "NVIDIA RTX PRO Series | NVIDIA RTX PRO 4000 Blackwell SFF Edition | Windows 11"},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := MatchGPU(tc.raw, tc.products); err == nil {
+				t.Fatalf("expected a matching error, got %+v", got)
+			}
+		})
+	}
+}
+
+func TestMatchGPUExistingNames(t *testing.T) {
+	for _, tc := range []struct {
+		raw, meta string
+		category  int
+	}{
+		{"RTX 4000 Ada", "NVIDIA RTX Series | NVIDIA RTX 4000 Ada Generation | Windows 11", 3},
+		{"NVIDIA Quadro P2000", "Quadro Series | Quadro P2000 | Windows 10 64-bit", 3},
+		{"NVIDIA GeForce RTX 4090", "GeForce RTX 40 Series | GeForce RTX 4090 | Windows 11", 1},
+		{"RTX 4090", "GeForce RTX 40 Series | GeForce RTX 4090 | Windows 11", 1},
+	} {
+		if _, err := MatchGPU(tc.raw, []ProductMeta{{ProductTypeID: tc.category, ProductNameMeta: tc.meta}}); err != nil {
+			t.Errorf("%s: %v", tc.raw, err)
+		}
+	}
+}

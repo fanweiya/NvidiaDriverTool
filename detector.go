@@ -12,12 +12,12 @@ import (
 )
 
 var (
-	detectorUser32             = syscall.NewLazyDLL("user32.dll")
-	detectorAdvapi32           = syscall.NewLazyDLL("advapi32.dll")
-	procEnumDisplayDevicesW    = detectorUser32.NewProc("EnumDisplayDevicesW")
-	procDetectorRegOpenKeyExW  = detectorAdvapi32.NewProc("RegOpenKeyExW")
-	procDetectorRegQueryValW   = detectorAdvapi32.NewProc("RegQueryValueExW")
-	procDetectorRegCloseKey    = detectorAdvapi32.NewProc("RegCloseKey")
+	detectorUser32            = syscall.NewLazyDLL("user32.dll")
+	detectorAdvapi32          = syscall.NewLazyDLL("advapi32.dll")
+	procEnumDisplayDevicesW   = detectorUser32.NewProc("EnumDisplayDevicesW")
+	procDetectorRegOpenKeyExW = detectorAdvapi32.NewProc("RegOpenKeyExW")
+	procDetectorRegQueryValW  = detectorAdvapi32.NewProc("RegQueryValueExW")
+	procDetectorRegCloseKey   = detectorAdvapi32.NewProc("RegCloseKey")
 )
 
 type DISPLAY_DEVICEW struct {
@@ -89,19 +89,21 @@ func queryNvidiaSmiMultiPath() (*LocalGPUInfo, error) {
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		if err := cmd.Run(); err == nil && out.Len() > 0 {
-			line := strings.TrimSpace(out.String())
-			parts := strings.Split(line, ",")
-			info := &LocalGPUInfo{
-				Name:   strings.TrimSpace(parts[0]),
-				Source: "nvidia-smi",
-			}
-			if len(parts) > 1 {
-				info.DriverVersion = strings.TrimSpace(parts[1])
-			}
-			return info, nil
+			return parseNvidiaSmiOutput(out.String()), nil
 		}
 	}
 	return nil, fmt.Errorf("nvidia-smi not available")
+}
+
+func parseNvidiaSmiOutput(output string) *LocalGPUInfo {
+	// Keep the first adapter's name and version together on multi-GPU systems.
+	line := strings.SplitN(strings.TrimSpace(output), "\n", 2)[0]
+	parts := strings.SplitN(line, ",", 2)
+	info := &LocalGPUInfo{Name: strings.TrimSpace(parts[0]), Source: "nvidia-smi"}
+	if len(parts) == 2 {
+		info.DriverVersion = strings.TrimSpace(parts[1])
+	}
+	return info
 }
 
 // Tier 2: Pure Win32 EnumDisplayDevicesW enumeration (Zero external processes, instant response)
@@ -271,11 +273,11 @@ func checkCUDA129Compliance(info *LocalGPUInfo) {
 // gpuBusyProcesses lists process names that commonly hold the GPU or its driver
 // and may interfere with driver installation.
 var gpuBusyProcesses = []string{
-	"python.exe", "pythonw.exe", "conda.exe",          // AI inference / training
+	"python.exe", "pythonw.exe", "conda.exe", // AI inference / training
 	"nvcontainer.exe", "cuda.exe",
-	"obs64.exe", "obs32.exe",                           // screen capture
-	"msedge.exe", "chrome.exe", "firefox.exe",          // browsers w/ hardware accel
-	"zoom.exe", "teams.exe", "wechat.exe",              // video conferencing
+	"obs64.exe", "obs32.exe", // screen capture
+	"msedge.exe", "chrome.exe", "firefox.exe", // browsers w/ hardware accel
+	"zoom.exe", "teams.exe", "wechat.exe", // video conferencing
 	"nvidia share.exe", "nvidia web helper.exe",
 	"mvmf.exe", "imaging.exe", "microscope.exe",
 }

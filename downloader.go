@@ -3,9 +3,12 @@ package main
 import (
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -78,6 +81,9 @@ func downloadOnce(downloadURL string, targetDir string, onProgress ProgressCallb
 	}
 
 	fileName := resolveFileName(downloadURL, resp)
+	if err := os.MkdirAll(targetDir, 0755); err != nil {
+		return "", fmt.Errorf("failed to create download directory: %w", err)
+	}
 	finalPath := filepath.Join(targetDir, fileName)
 	tempPath := finalPath + ".downloading"
 
@@ -85,7 +91,10 @@ func downloadOnce(downloadURL string, targetDir string, onProgress ProgressCallb
 	if err != nil {
 		return "", fmt.Errorf("failed to create destination file: %w", err)
 	}
-	defer out.Close()
+	defer func() {
+		out.Close()
+		os.Remove(tempPath)
+	}()
 
 	totalSize := resp.ContentLength
 	var downloaded int64
@@ -132,7 +141,9 @@ func downloadOnce(downloadURL string, targetDir string, onProgress ProgressCallb
 		}
 	}
 
-	out.Close()
+	if err := out.Close(); err != nil {
+		return "", fmt.Errorf("failed to close downloaded file: %w", err)
+	}
 	if err := os.Rename(tempPath, finalPath); err != nil {
 		return "", fmt.Errorf("failed to finalize downloaded file: %w", err)
 	}
@@ -153,22 +164,27 @@ func resolveFileName(downloadURL string, resp *http.Response) string {
 	if len(name) > len(edgeMirrorProxy) && name[:len(edgeMirrorProxy)] == edgeMirrorProxy {
 		name = name[len(edgeMirrorProxy):]
 	}
-	base := filepath.Base(name)
-	if base != "" && base != "." && base != "/" {
-		return base
+	if parsed, err := url.Parse(name); err == nil && !strings.HasSuffix(parsed.Path, "/") {
+		if base := safeDownloadName(parsed.Path); base != "" {
+			return base
+		}
 	}
-	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
-		// crude parse: filename="xxx"
-		const marker = "filename="
-		if idx := indexOf(cd, marker); idx >= 0 {
-			fn := cd[idx+len(marker):]
-			fn = trimQuotes(fn)
-			if fn != "" {
-				return fn
+	if resp != nil {
+		if _, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition")); err == nil {
+			if base := safeDownloadName(params["filename"]); base != "" {
+				return base
 			}
 		}
 	}
 	return "nvidia-driver.exe"
+}
+
+func safeDownloadName(name string) string {
+	base := filepath.Base(name)
+	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, `<>:"/\|?*`+"\x00") {
+		return ""
+	}
+	return base
 }
 
 func indexOf(s, sub string) int {
