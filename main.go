@@ -39,10 +39,16 @@ func main() {
 	silentInstall := flag.Bool("silent", false, "Execute driver installer silently")
 	customGPU := flag.String("gpu", "", "Manually specify target GPU model (e.g. 'RTX 4000 Ada')")
 	lang := flag.String("lang", "", "UI language: zh (default) or en")
+	selfTest := flag.Bool("selftest", false, "Check GUI/rich-edit availability and exit")
 	flag.Parse()
 
 	if *lang == "en" {
 		SetLang(LangEN)
+	}
+
+	if *selfTest {
+		runSelfTest()
+		return
 	}
 
 	if *tdrOnly {
@@ -66,6 +72,19 @@ func main() {
 
 	// Default to native Windows GUI
 	StartGUI()
+}
+
+// runSelfTest reports whether the RichEdit library loads and key features are wired.
+func runSelfTest() {
+	if err := msftedit.Load(); err != nil {
+		fmt.Printf("[SELFTEST] RichEdit (msftedit.dll): UNAVAILABLE - %v\n", err)
+		fmt.Println("[SELFTEST] Log box will fall back to plain EDIT (no colors).")
+	} else {
+		fmt.Println("[SELFTEST] RichEdit (msftedit.dll): OK (colored log enabled)")
+	}
+	procs := DetectGPUBusyProcesses()
+	fmt.Printf("[SELFTEST] GPU-busy process detection: %d running (%v)\n", len(procs), procs)
+	fmt.Printf("[SELFTEST] i18n keys: zh=%d en=%d\n", len(zhStrings), len(enStrings))
 }
 
 func runCLI(auto bool, silent bool, manualGPU string) {

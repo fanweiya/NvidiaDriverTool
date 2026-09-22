@@ -401,6 +401,11 @@ func (app *GUIApp) createChildControl(class, text string, style uint32, x, y, w,
 func StartGUI() {
 	runtime.LockOSThread()
 
+	// Load RichEdit library so the RICHEDIT50W class is registered
+	if err := msftedit.Load(); err != nil {
+		fmt.Println("Warning: failed to load msftedit.dll:", err)
+	}
+
 	var icex struct {
 		DwSize uint32
 		DwICC  uint32
@@ -503,11 +508,18 @@ func StartGUI() {
 	app.hwndProgressBar = app.createChildControl("msctls_progress32", "", wsVisible|wsChild, 15, 325, 750, 22, 0)
 	procSendMessageW.Call(app.hwndProgressBar, pbmSetRange, 0, (100<<16)|0)
 
-	// Log Box (RichEdit 2.0 for colored output)
+	// Log Box (RichEdit 2.0 for colored output, with EDIT fallback)
 	app.hwndLogEdit = app.createChildControl("RICHEDIT50W", "",
 		wsVisible|wsChild|wsBorder|esMultiline|esAutoVScroll|esReadOnly|wsVScroll,
 		15, 355, 750, 190, 0)
-	procSendMessageW.Call(app.hwndLogEdit, emSetBkgndColor, 0, 0x00FFFFFF) // white background
+	if app.hwndLogEdit == 0 {
+		// Fallback to a plain EDIT control if RichEdit is unavailable
+		app.hwndLogEdit = app.createChildControl("EDIT", "",
+			wsVisible|wsChild|wsBorder|esMultiline|esAutoVScroll|esReadOnly|wsVScroll,
+			15, 355, 750, 190, 0)
+	} else {
+		procSendMessageW.Call(app.hwndLogEdit, emSetBkgndColor, 0, 0x00FFFFFF) // white background
+	}
 
 	// Control Buttons (6 across) + language toggle at top-right
 	bw, gap := 118, 6

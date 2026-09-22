@@ -12,13 +12,13 @@ if %ERRORLEVEL% neq 0 (
 )
 
 echo [2/2] Compiling standalone executable...
-"C:\Program Files\Go\bin\go.exe" build -ldflags "-s -w -H windowsgui" -o "..\NvidiaDriverTool.exe" .
+"C:\Program Files\Go\bin\go.exe" build -ldflags "-s -w -H windowsgui" -o "NvidiaDriverTool.exe" .
 
 if %ERRORLEVEL% equ 0 (
     echo.
     echo ====================================================
     echo [BUILD SUCCESS] Executable generated at:
-    echo %~dp0..\NvidiaDriverTool.exe
+    echo %~dp0NvidiaDriverTool.exe
     echo ====================================================
 ) else (
     echo.
