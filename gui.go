@@ -86,6 +86,11 @@ const (
 	emSetCharFormat = 0x0444
 	scfSelection    = 0x0001
 	cfmColor        = 0x40000000
+	emAutoURLDetect = 0x045B
+	emSetEventMask  = 0x0431
+	enmLink         = 0x00000400
+	enLink          = 0x070B
+	wmNotify        = 0x004E
 
 	// Log colors (BGR)
 	colInfo    = 0x00333333 // dark charcoal
@@ -325,6 +330,29 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 		return 0
+	case wmNotify:
+		// EN_LINK notifications from the RichEdit log box (clickable URLs)
+		type nmhdr struct {
+			HwndFrom uintptr
+			IdFrom   uintptr
+			Code     int32
+		}
+		type enLinkStruct struct {
+			Hdr     nmhdr
+			Msg     uint32
+			WParam  uintptr
+			LParam  uintptr
+			ChRange struct{ CpMin, CpMax int32 }
+		}
+		const wmLButtonDown = 0x0201
+		el := (*enLinkStruct)(unsafe.Pointer(lParam))
+		if el.Hdr.Code == enLink && el.Msg == wmLButtonDown && globalApp != nil {
+			url := globalApp.richTextRange(el.ChRange.CpMin, el.ChRange.CpMax)
+			if url != "" {
+				openURL(url)
+			}
+		}
+		return 0
 	case wmCtlColorStatic:
 		hdc := wParam
 		ctl := lParam
@@ -519,6 +547,8 @@ func StartGUI() {
 			15, 355, 750, 190, 0)
 	} else {
 		procSendMessageW.Call(app.hwndLogEdit, emSetBkgndColor, 0, 0x00FFFFFF) // white background
+		procSendMessageW.Call(app.hwndLogEdit, emAutoURLDetect, 1, 0)           // enable URL detection
+		procSendMessageW.Call(app.hwndLogEdit, emSetEventMask, 0, enmLink)      // request EN_LINK notifications
 	}
 
 	// Control Buttons (6 across) + language toggle at top-right
@@ -942,4 +972,24 @@ func openURL(u string) {
 		uintptr(unsafe.Pointer(toUTF16(u))),
 		0, 0, 1, // SW_SHOWNORMAL
 	)
+}
+
+// richTextRange returns the text in the log box between character positions cpMin..cpMax.
+// Used to read the clicked hyperlink text.
+func (app *GUIApp) richTextRange(cpMin, cpMax int32) string {
+	const emGetTextRange = 0x044B
+	if cpMax <= cpMin || cpMax-cpMin > 2048 {
+		return ""
+	}
+	type textRangeW struct {
+		ChRange struct{ CpMin, CpMax int32 }
+		LpstrText *uint16
+	}
+	var tr textRangeW
+	tr.ChRange.CpMin = cpMin
+	tr.ChRange.CpMax = cpMax
+	buf := make([]uint16, cpMax-cpMin+2)
+	tr.LpstrText = &buf[0]
+	procSendMessageW.Call(app.hwndLogEdit, emGetTextRange, 0, uintptr(unsafe.Pointer(&tr)))
+	return syscall.UTF16ToString(buf)
 }
