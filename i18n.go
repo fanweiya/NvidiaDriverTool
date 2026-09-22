@@ -124,6 +124,14 @@ var zhStrings = map[string]string{
 	"info_ask_pick":    "[INFO] 未在【下载】目录找到驱动包,请手动选择安装文件...",
 	"err_no_pkg":       "[WARN] 未找到可用的驱动安装包。请先执行【③ 开始拉取驱动】或手动下载。",
 
+	// Running-process warning before download/install
+	"warn_busy_procs":  "[WARN] 检测到以下程序可能正在占用显卡,建议先关闭再继续: %s",
+	"warn_busy_tip":    "[HINT] 成像软件 / 推理服务 / 浏览器(硬件加速) / 视频会议等会占用显卡,可能导致驱动安装失败或需重启。",
+
+	// Manual-download popup
+	"popup_manual_title": "下载多次失败",
+	"popup_manual_body":  "已连续多次下载失败,可能触发了 NVIDIA 官方风控。\r\n\r\n是否打开 NVIDIA 官方驱动检索页,手动下载驱动?\r\nhttps://www.nvidia.com/en-us/drivers/\r\n\r\n下载到“下载”目录后,回到本工具点击【④ 执行驱动安装】即可自动识别安装。",
+
 	// CLI
 	"cli_no_auto_hint": "\nRun with '--auto' to download and install this driver automatically.",
 }
@@ -213,6 +221,12 @@ var enStrings = map[string]string{
 	"info_auto_found":  "[INFO] Auto-detected driver package in Downloads: %s",
 	"info_ask_pick":    "[INFO] No driver package found in Downloads. Please pick the installer file...",
 	"err_no_pkg":       "[WARN] No usable driver package found. Run [3. Download] first or download manually.",
+
+	"warn_busy_procs":  "[WARN] These programs may be using the GPU; close them before continuing: %s",
+	"warn_busy_tip":    "[HINT] Imaging software / inference services / browsers (hardware acceleration) / video-conferencing may hold the GPU and break installation or force a reboot.",
+
+	"popup_manual_title": "Repeated Download Failures",
+	"popup_manual_body":  "The download has failed several times in a row - NVIDIA's CDN may be rate-limiting.\r\n\r\nOpen NVIDIA's official driver page to download manually?\r\nhttps://www.nvidia.com/en-us/drivers/\r\n\r\nSave it to your Downloads folder, then click [4. Install Driver] here - it will be detected automatically.",
 
 	"cli_no_auto_hint": "\nRun with '--auto' to download and install this driver automatically.",
 }

@@ -143,7 +143,7 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 		fmt.Println(T("warn_rate_limit"))
 		if ShouldSuggestManualPage() {
 			fmt.Println(T("warn_manual_page"))
-			fmt.Println(T("warn_manual_tip"))
+			fmt.Printf(T("warn_manual_tip")+"\n", matched.ProductNameMeta, driver.Version)
 		}
 		return
 	}

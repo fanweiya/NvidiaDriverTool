@@ -76,27 +76,38 @@ func FindLatestDriverInDownloads(dir string) string {
 // scoreDriverName rates how likely a file name is an NVIDIA driver installer.
 // 0 = not a candidate; higher = more confident.
 func scoreDriverName(lower string) int {
-	hasNvidia := strings.Contains(lower, "nvidia") ||
+	// Avoid picking our own tool or unrelated NVIDIA utilities first
+	if strings.Contains(lower, "nvidiadrivertool") || strings.Contains(lower, "inspector") {
+		return 0
+	}
+
+	hasNvidiaKeyword := strings.Contains(lower, "nvidia") ||
 		strings.Contains(lower, "geforce") ||
 		strings.Contains(lower, "quadro") ||
 		strings.Contains(lower, "rtx") ||
 		strings.Contains(lower, "gtx")
-	if !hasNvidia {
-		return 0
-	}
-	score := 1
-	if strings.Contains(lower, "driver") || strings.Contains(lower, "display") ||
+
+	// Typical official package names: "<ver>-desktop-win10-win11-64bit-...-dch-whql"
+	hasVersion := containsVersionLike(lower)
+	hasDriverToken := strings.Contains(lower, "driver") || strings.Contains(lower, "display") ||
 		strings.Contains(lower, "desktop") || strings.Contains(lower, "notebook") ||
-		strings.Contains(lower, "win") {
-		score++
-	}
-	// Typical NVIDIA package names contain a version like 572.60 / 551.23
-	if containsVersionLike(lower) {
-		score++
-	}
-	// Avoid picking our own tool or unrelated NVIDIA utilities
-	if strings.Contains(lower, "nvidiadrivertool") || strings.Contains(lower, "inspector") {
+		strings.Contains(lower, "dch") || strings.Contains(lower, "whql") ||
+		strings.Contains(lower, "win10") || strings.Contains(lower, "win11") ||
+		strings.Contains(lower, "win-")
+
+	if !hasNvidiaKeyword && !(hasVersion && hasDriverToken) {
 		return 0
+	}
+
+	score := 1
+	if hasNvidiaKeyword {
+		score++
+	}
+	if hasDriverToken {
+		score++
+	}
+	if hasVersion {
+		score++
 	}
 	return score
 }

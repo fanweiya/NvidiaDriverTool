@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -256,4 +257,47 @@ func checkCUDA129Compliance(info *LocalGPUInfo) {
 	} else {
 		info.NeedsUpgrade = false
 	}
+}
+
+// gpuBusyProcesses lists process names that commonly hold the GPU or its driver
+// and may interfere with driver installation.
+var gpuBusyProcesses = []string{
+	"python.exe", "pythonw.exe", "conda.exe",          // AI inference / training
+	"nvcontainer.exe", "cuda.exe",
+	"obs64.exe", "obs32.exe",                           // screen capture
+	"msedge.exe", "chrome.exe", "firefox.exe",          // browsers w/ hardware accel
+	"zoom.exe", "teams.exe", "wechat.exe",              // video conferencing
+	"nvidia share.exe", "nvidia web helper.exe",
+	"mvmf.exe", "imaging.exe", "microscope.exe",
+}
+
+// DetectGPUBusyProcesses returns a list of running process names that are likely
+// using the GPU (best-effort, via tasklist). Used to warn the user before install.
+func DetectGPUBusyProcesses() []string {
+	cmd := exec.Command("tasklist", "/FO", "CSV", "/NH")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return nil
+	}
+	running := map[string]bool{}
+	for _, line := range strings.Split(out.String(), "\n") {
+		line = strings.TrimSpace(line)
+		if len(line) < 2 {
+			continue
+		}
+		// CSV: "name.exe","pid",...
+		name := strings.ToLower(strings.Trim(strings.SplitN(line, ",", 2)[0], `"`))
+		running[name] = true
+	}
+	self := strings.ToLower(filepath.Base(os.Args[0]))
+	var found []string
+	seen := map[string]bool{}
+	for _, p := range gpuBusyProcesses {
+		if running[p] && p != self && !seen[p] {
+			seen[p] = true
+			found = append(found, p)
+		}
+	}
+	return found
 }

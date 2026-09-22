@@ -16,6 +16,8 @@ var (
 	comctl   = syscall.NewLazyDLL("comctl32.dll")
 	comdlg   = syscall.NewLazyDLL("comdlg32.dll")
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+	msftedit = syscall.NewLazyDLL("msftedit.dll")
+	shell32  = syscall.NewLazyDLL("shell32.dll")
 
 	procRegisterClassExW     = user32.NewProc("RegisterClassExW")
 	procCreateWindowExW      = user32.NewProc("CreateWindowExW")
@@ -32,12 +34,14 @@ var (
 	procLoadIconW            = user32.NewProc("LoadIconW")
 	procGetSysColorBrush     = user32.NewProc("GetSysColorBrush")
 	procInvalidateRect       = user32.NewProc("InvalidateRect")
+	procMessageBoxW          = user32.NewProc("MessageBoxW")
 	procGetModuleHandleW     = kernel32.NewProc("GetModuleHandleW")
 	procInitCommonControlsEx = comctl.NewProc("InitCommonControlsEx")
 	procCreateFontW          = gdi32.NewProc("CreateFontW")
 	procSetTextColor         = gdi32.NewProc("SetTextColor")
 	procSetBkMode            = gdi32.NewProc("SetBkMode")
 	procGetOpenFileNameW     = comdlg.NewProc("GetOpenFileNameW")
+	procShellExecuteW        = shell32.NewProc("ShellExecuteW")
 )
 
 const (
@@ -75,7 +79,20 @@ const (
 	pbmSetPos    = 0x0402
 	emSetSel     = 0x00B1
 	emReplaceSel = 0x00C2
+	emSetBkgndColor = 0x0443
 	sbBottom     = 7
+
+	// RichEdit messages
+	emSetCharFormat = 0x0444
+	scfSelection    = 0x0001
+	cfmColor        = 0x40000000
+
+	// Log colors (BGR)
+	colInfo    = 0x00333333 // dark charcoal
+	colOK      = 0x00007800 // green
+	colWarn    = 0x00008BD8 // orange
+	colError   = 0x000000C8 // red
+	colURL     = 0x00B25A00 // blue
 
 	// Control IDs
 	idBtnDetect    = 1001
@@ -135,14 +152,78 @@ func toUTF16(s string) *uint16 {
 	return ptr
 }
 
+// charFormatW mirrors CHARFORMAT2W (partial, enough to set text color)
+type charFormatW struct {
+	CbSize          uint32
+	DwMask          uint32
+	DwEffects       uint32
+	YHeight         int32
+	YOffset         int32
+	CrTextColor     uint32
+	BCharSet        byte
+	BPitchAndFamily byte
+	SzFaceName      [32]uint16
+	// padding to full CHARFORMAT2W size (114 bytes + alignment)
+	WWeight         uint16
+	SSpacing        int16
+	LCID            uint32
+	DwReserved      uint32
+	SStyle          int16
+	WKerning        uint16
+	BUnderlineType  byte
+	BAnimation      byte
+	BRevAuthor      byte
+	BUnderlineColor byte
+}
+
+// logColor picks a color based on the message prefix/tag
+func logColor(msg string) uint32 {
+	switch {
+	case containsAny(msg, "[ERROR]", "失败", "failed", "Failed", "✗", "X "):
+		return colError
+	case containsAny(msg, "[WARN]", "[HINT]", "[BACKUP]", "[TIP]", "⚠"):
+		return colWarn
+	case containsAny(msg, "[OK]", "[SUCCESS]", "[MATCH]", "[TDR OPTIMIZED]", "[POWER OPTIMIZED]"):
+		return colOK
+	case containsAny(msg, "[URL]", "http://", "https://", "下载进度", "Progress"):
+		return colURL
+	default:
+		return colInfo
+	}
+}
+
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if indexOfStr(s, sub) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func indexOfStr(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}
+
 func (app *GUIApp) appendLog(msg string) {
 	fmt.Println(msg)
 	if app.hwndLogEdit == 0 {
 		return
 	}
 	text := msg + "\r\n"
-	textPtr := toUTF16(text)
+	// select end and apply color via CHARFORMAT2W
 	procSendMessageW.Call(app.hwndLogEdit, emSetSel, ^uintptr(0), ^uintptr(0))
+	var cf charFormatW
+	cf.CbSize = uint32(unsafe.Sizeof(cf))
+	cf.DwMask = cfmColor
+	cf.CrTextColor = logColor(msg)
+	procSendMessageW.Call(app.hwndLogEdit, emSetCharFormat, scfSelection, uintptr(unsafe.Pointer(&cf)))
+	textPtr := toUTF16(text)
 	procSendMessageW.Call(app.hwndLogEdit, emReplaceSel, 0, uintptr(unsafe.Pointer(textPtr)))
 	procSendMessageW.Call(app.hwndLogEdit, wmVScroll, sbBottom, 0)
 }
@@ -200,9 +281,24 @@ func (app *GUIApp) relocalize() {
 		app.setStatus(app.hwndGpuName, T("st_detecting"))
 		app.setStatus(app.hwndGpuDriver, T("st_wait_detect"))
 		app.setStatus(app.hwndGpuStatus, T("st_baseline"))
+	} else {
+		// Re-render the baseline verdict line in the new language
+		if app.detectedGPU.NeedsUpgrade {
+			app.setStatus(app.hwndGpuStatus, T("st_ver_low"))
+		} else {
+			app.setStatus(app.hwndGpuStatus, T("st_ver_ok"))
+		}
 	}
 	if app.matchedMeta == nil {
 		app.setStatus(app.hwndMatchModel, T("st_wait_query"))
+	}
+	if app.driverInfo != nil {
+		// Re-render driver version tag line in the new language
+		proTag := T("tag_geforce")
+		if app.driverInfo.IsQuadroOrPro {
+			proTag = T("tag_pro")
+		}
+		app.setStatus(app.hwndMatchVer, fmt.Sprintf("v%s (%s)", app.driverInfo.Version, proTag))
 	}
 }
 
@@ -268,11 +364,6 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			case globalApp.hwndMatchModel:
 				procSetTextColor.Call(hdc, uintptr(0x005A780A)) // emerald cyan
 				return brush
-			case globalApp.hwndLogEdit:
-				whiteBrush, _, _ := procGetSysColorBrush.Call(5)
-				procSetBkMode.Call(hdc, 2)                      // OPAQUE
-				procSetTextColor.Call(hdc, uintptr(0x001E1E1E)) // dark charcoal
-				return whiteBrush
 			}
 		}
 		return brush
@@ -412,10 +503,11 @@ func StartGUI() {
 	app.hwndProgressBar = app.createChildControl("msctls_progress32", "", wsVisible|wsChild, 15, 325, 750, 22, 0)
 	procSendMessageW.Call(app.hwndProgressBar, pbmSetRange, 0, (100<<16)|0)
 
-	// Log Box
-	app.hwndLogEdit = app.createChildControl("EDIT", "",
+	// Log Box (RichEdit 2.0 for colored output)
+	app.hwndLogEdit = app.createChildControl("RICHEDIT50W", "",
 		wsVisible|wsChild|wsBorder|esMultiline|esAutoVScroll|esReadOnly|wsVScroll,
 		15, 355, 750, 190, 0)
+	procSendMessageW.Call(app.hwndLogEdit, emSetBkgndColor, 0, 0x00FFFFFF) // white background
 
 	// Control Buttons (6 across) + language toggle at top-right
 	bw, gap := 118, 6
@@ -594,6 +686,8 @@ func (app *GUIApp) downloadInternal() bool {
 		return false
 	}
 
+	app.warnBusyProcesses()
+
 	downloadDir := filepath.Join(os.Getenv("USERPROFILE"), "Downloads")
 	_ = os.MkdirAll(downloadDir, 0755)
 
@@ -612,7 +706,8 @@ func (app *GUIApp) downloadInternal() bool {
 		app.appendLog(T("warn_rate_limit"))
 		if ShouldSuggestManualPage() {
 			app.appendLog(T("warn_manual_page"))
-			app.appendLog(T("warn_manual_tip"))
+			app.appendLog(fmt.Sprintf(T("warn_manual_tip"), app.matchedModelName(), app.matchedDriverVer()))
+			app.promptManualDownload()
 		}
 		return false
 	}
@@ -667,6 +762,7 @@ func (app *GUIApp) installInternal(silent bool) bool {
 	}
 
 	app.appendLog(fmt.Sprintf(T("log_step_inst"), isClean))
+	app.warnBusyProcesses()
 	err := ExecuteDriverInstaller(installerPath, isClean, silent)
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_inst_fail"), err))
@@ -778,4 +874,60 @@ func (app *GUIApp) handleAuto() {
 	}
 	// One-click deploy installs silently for a zero-interaction pipeline
 	app.installInternal(true)
+}
+
+// warnBusyProcesses logs a warning listing programs that may be holding the GPU
+func (app *GUIApp) warnBusyProcesses() {
+	procs := DetectGPUBusyProcesses()
+	if len(procs) == 0 {
+		return
+	}
+	joined := procs[0]
+	for _, p := range procs[1:] {
+		joined += ", " + p
+	}
+	app.appendLog(fmt.Sprintf(T("warn_busy_procs"), joined))
+	app.appendLog(T("warn_busy_tip"))
+}
+
+// matchedModelName returns the matched product name for user-facing hints
+func (app *GUIApp) matchedModelName() string {
+	if app.matchedMeta != nil {
+		return app.matchedMeta.ProductNameMeta
+	}
+	return ""
+}
+
+// matchedDriverVer returns the queried driver version for user-facing hints
+func (app *GUIApp) matchedDriverVer() string {
+	if app.driverInfo != nil {
+		return app.driverInfo.Version
+	}
+	return ""
+}
+
+// promptManualDownload shows a Yes/No dialog offering to open NVIDIA's driver page
+func (app *GUIApp) promptManualDownload() {
+	const mbYesNo = 0x00000004
+	const mbIconWarning = 0x00000030
+	const idYes = 6
+	ret, _, _ := procMessageBoxW.Call(
+		app.hwndMain,
+		uintptr(unsafe.Pointer(toUTF16(T("popup_manual_body")))),
+		uintptr(unsafe.Pointer(toUTF16(T("popup_manual_title")))),
+		uintptr(mbYesNo|mbIconWarning),
+	)
+	if ret == idYes {
+		openURL("https://www.nvidia.com/en-us/drivers/")
+	}
+}
+
+// openURL opens a URL in the default browser via ShellExecute
+func openURL(u string) {
+	procShellExecuteW.Call(
+		0,
+		uintptr(unsafe.Pointer(toUTF16("open"))),
+		uintptr(unsafe.Pointer(toUTF16(u))),
+		0, 0, 1, // SW_SHOWNORMAL
+	)
 }
