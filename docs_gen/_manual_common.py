@@ -54,6 +54,7 @@ def base_doc(cn):
 
 
 def title_block(doc, lines, cn):
+    """Centered title lines (kept for compatibility)."""
     for i, (txt, size, bold, color) in enumerate(lines):
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -61,6 +62,55 @@ def title_block(doc, lines, cn):
         r = p.add_run(txt)
         set_font(r, name_cn='微软雅黑' if cn else None, size=size, bold=bold, color=color)
     doc.add_paragraph()
+
+
+def _blank(doc, n=1, size=11):
+    for _ in range(n):
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(0)
+        r = p.add_run('')
+        r.font.size = Pt(size)
+
+
+def cover_page(doc, title, subtitle, meta_lines, cn):
+    """Build a standalone cover page with a logo band, big title and a page break."""
+    _blank(doc, 5)
+    # accent rule above title
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    pPr = p._p.get_or_add_pPr()
+    pbdr = OxmlElement('w:pBdr')
+    bottom = OxmlElement('w:bottom')
+    bottom.set(qn('w:val'), 'single'); bottom.set(qn('w:sz'), '18')
+    bottom.set(qn('w:space'), '1'); bottom.set(qn('w:color'), '1F4E79')
+    pbdr.append(bottom); pPr.append(pbdr)
+
+    p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(18); p.paragraph_format.space_after = Pt(4)
+    r = p.add_run(title); set_font(r, name_cn='微软雅黑' if cn else None, size=26, bold=True, color=ACCENT)
+
+    p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_after = Pt(10)
+    r = p.add_run(subtitle); set_font(r, name_cn='微软雅黑' if cn else None, size=20, bold=True, color=RGBColor(0x2E,0x74,0xB5))
+
+    p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    pPr = p._p.get_or_add_pPr(); pbdr = OxmlElement('w:pBdr')
+    bottom = OxmlElement('w:bottom')
+    bottom.set(qn('w:val'), 'single'); bottom.set(qn('w:sz'), '18')
+    bottom.set(qn('w:space'), '1'); bottom.set(qn('w:color'), '1F4E79')
+    pbdr.append(bottom); pPr.append(pbdr)
+
+    _blank(doc, 6)
+    for txt in meta_lines:
+        p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_after = Pt(6)
+        r = p.add_run(txt); set_font(r, name_cn='微软雅黑' if cn else None, size=12, color=GREY)
+
+    # page break
+    br = doc.add_paragraph()
+    run = br.add_run()
+    brEl = OxmlElement('w:br'); brEl.set(qn('w:type'), 'page')
+    run._r.append(brEl)
 
 
 def h1(doc, text, cn):

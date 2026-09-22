@@ -7,12 +7,13 @@ from _manual_common import *
 CN = False
 doc = base_doc(CN)
 
-title_block(doc, [
-    ("NVIDIA Official Driver Downloader & Deployer", 22, True, ACCENT),
-    ("User  Manual", 16, True, None),
-    ("Version: v1.0 (Chinese / English UI supported)", 11, False, GREY),
-    ("Copyright: Shanghai Ruiyu Biotech Co., Ltd.", 10.5, False, GREY),
-], CN)
+cover_page(doc,
+    "NVIDIA Official Driver Downloader & Deployer",
+    "User  Manual",
+    ["Version: v1.0 (Chinese / English UI supported)",
+     "",
+     "Copyright: Shanghai Ruiyu Biotech Co., Ltd."],
+    CN)
 
 # 1. Introduction
 h1(doc, "1. Introduction", CN)
@@ -42,14 +43,15 @@ note(doc, "Right-click the exe and choose \"Run as administrator\", otherwise re
 
 # 3. UI overview
 h1(doc, "3. Interface Overview", CN)
-body(doc, "The main window opens on launch and auto-detects the local GPU. The UI is divided into five areas, top to bottom:", CN)
-add_picture_center(doc, r"D:\NvidiaDriverTool\vB1xFpOEiI.png", 15.5, "Figure 3-1  Main window (English UI)", CN)
-make_table(doc, ["Area", "Name", "Description"], [
+body(doc, "The main window opens on launch and auto-detects the local GPU. The red numbers in the figure correspond to the table below:", CN)
+add_picture_center(doc, r"D:\NvidiaDriverTool\docs_gen\en_annotated.png", 15.5, "Figure 3-1  Main window and region map (English UI)", CN)
+make_table(doc, ["No.", "Name", "Description"], [
     ["1", "Local GPU & Driver Status", "Detected GPU model (with probe source), current driver version, and baseline check (green = OK / red = upgrade needed)."],
     ["2", "NVIDIA Official Driver Match", "After \"Query Driver\": matched model, latest driver version, driver type, package size and release date."],
     ["3", "Deployment & Stability Options", "Two checkboxes: Clean install (-clean, checked by default) and Apply stability tweaks (checked by default)."],
     ["4", "Progress bar / Log", "Live download progress, speed and size, plus step-by-step execution logs."],
-    ["5", "Action buttons", "1. Detect GPU -> 2. Query Driver -> 3. Download -> 4. Install Driver -> 5. Apply Stability, plus \"Auto Deploy All\". Top-right is the language toggle (EN / CN)."],
+    ["5", "Action buttons", "1. Detect GPU -> 2. Query Driver -> 3. Download -> 4. Install Driver -> 5. Apply Stability, plus \"Auto Deploy All\"."],
+    ["6", "Language toggle", "Top-right corner; switches all UI text between Chinese and English."],
 ], CN, widths=[1.2, 4.2, 9.8])
 
 # 4. GUI workflow
