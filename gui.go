@@ -193,6 +193,17 @@ func (app *GUIApp) relocalize() {
 	app.setStatus(app.hwndBtnStab, T("btn_stab"))
 	app.setStatus(app.hwndBtnAuto, T("btn_auto"))
 	app.setStatus(app.hwndBtnLang, T("btn_lang"))
+
+	// Refresh placeholder (not-yet-run) status texts so they match the new language.
+	// Real detected/queried values are kept as-is since they are language-neutral.
+	if app.detectedGPU == nil {
+		app.setStatus(app.hwndGpuName, T("st_detecting"))
+		app.setStatus(app.hwndGpuDriver, T("st_wait_detect"))
+		app.setStatus(app.hwndGpuStatus, T("st_baseline"))
+	}
+	if app.matchedMeta == nil {
+		app.setStatus(app.hwndMatchModel, T("st_wait_query"))
+	}
 }
 
 func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
@@ -457,6 +468,32 @@ func (app *GUIApp) toggleLanguage() {
 		SetLang(LangZH)
 	}
 	app.relocalize()
+	app.clearLog()
+	app.appendLog(T("log_banner1"))
+	app.appendLog(T("log_title"))
+	app.appendLog(T("log_copyright"))
+	app.appendLog(T("log_support"))
+	app.appendLog(T("log_banner1"))
+	// Re-print current GPU status line in the new language if already detected
+	if app.detectedGPU != nil {
+		verText := app.detectedGPU.DriverVersion
+		if verText == "" {
+			verText = "N/A"
+		}
+		if app.detectedGPU.NeedsUpgrade {
+			app.appendLog(fmt.Sprintf(T("warn_low_ver"), verText))
+		} else {
+			app.appendLog(fmt.Sprintf(T("info_ver_ok"), verText))
+		}
+	}
+}
+
+// clearLog empties the log edit control
+func (app *GUIApp) clearLog() {
+	if app.hwndLogEdit == 0 {
+		return
+	}
+	procSetWindowTextW.Call(app.hwndLogEdit, uintptr(unsafe.Pointer(toUTF16(""))))
 }
 
 func (app *GUIApp) handleDetect() {
