@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -25,6 +26,7 @@ var (
 	procGetMessageW          = user32.NewProc("GetMessageW")
 	procTranslateMessage     = user32.NewProc("TranslateMessage")
 	procDispatchMessageW     = user32.NewProc("DispatchMessageW")
+	procDestroyWindow        = user32.NewProc("DestroyWindow")
 	procPostQuitMessage      = user32.NewProc("PostQuitMessage")
 	procPostMessageW         = user32.NewProc("PostMessageW")
 	procShowWindow           = user32.NewProc("ShowWindow")
@@ -301,13 +303,19 @@ func (app *GUIApp) setControlsEnabled(enabled bool) {
 }
 
 // isChecked reads a checkbox state on the GUI thread (safe from any goroutine).
+// Times out (returns false) if the GUI thread is gone, e.g. during app shutdown.
 func (app *GUIApp) isChecked(hwnd uintptr) bool {
 	result := make(chan bool, 1)
 	app.postTask(func() {
 		res, _, _ := procSendMessageW.Call(hwnd, bmGetCheck, 0, 0)
 		result <- res == bstChecked
 	})
-	return <-result
+	select {
+	case v := <-result:
+		return v
+	case <-time.After(3 * time.Second):
+		return false
+	}
 }
 
 // relocalize refreshes all static UI text after a language switch
@@ -455,7 +463,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 		return brush
 	case wmClose:
-		procPostQuitMessage.Call(0)
+		procDestroyWindow.Call(hwnd)
 		return 0
 	case wmDestroy:
 		procPostQuitMessage.Call(0)
@@ -885,7 +893,12 @@ func (app *GUIApp) pickDriverFile() string {
 	app.postTask(func() {
 		result <- app.showOpenFileDialog()
 	})
-	return <-result
+	select {
+	case v := <-result:
+		return v
+	case <-time.After(120 * time.Second):
+		return "" // GUI thread likely gone (window closed while dialog pending)
+	}
 }
 
 // showOpenFileDialog must be called on the GUI thread.

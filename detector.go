@@ -62,6 +62,15 @@ func DetectLocalGPU() (*LocalGPUInfo, error) {
 	return nil, fmt.Errorf("no NVIDIA graphics controller detected on this system")
 }
 
+// newHiddenCommand creates an exec.Cmd that never shows a console window.
+// The tool is built as a GUI app (-H windowsgui); spawning console programs
+// (nvidia-smi/tasklist/powershell) without this flag flashes a black window.
+func newHiddenCommand(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd
+}
+
 // Tier 1: Queries nvidia-smi checking both system PATH and standard absolute paths
 func queryNvidiaSmiMultiPath() (*LocalGPUInfo, error) {
 	candidates := []string{
@@ -76,7 +85,7 @@ func queryNvidiaSmiMultiPath() (*LocalGPUInfo, error) {
 				continue
 			}
 		}
-		cmd := exec.Command(exePath, "--query-gpu=name,driver_version", "--format=csv,noheader")
+		cmd := newHiddenCommand(exePath, "--query-gpu=name,driver_version", "--format=csv,noheader")
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		if err := cmd.Run(); err == nil && out.Len() > 0 {
@@ -154,7 +163,7 @@ func queryDisplayClassRegistry() (*LocalGPUInfo, error) {
 // Tier 4: Query Win32_VideoController via PowerShell CIM
 func queryWindowsCIM() (*LocalGPUInfo, error) {
 	psScript := `Get-CimInstance Win32_VideoController | Where-Object { $_.Name -like '*NVIDIA*' -or $_.PNPDeviceID -like '*VEN_10DE*' } | Select-Object -Property Name, DriverVersion | ForEach-Object { "$($_.Name)|$($_.DriverVersion)" }`
-	cmd := exec.Command("powershell", "-NoProfile", "-Command", psScript)
+	cmd := newHiddenCommand("powershell", "-NoProfile", "-Command", psScript)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil || out.Len() == 0 {
@@ -274,7 +283,7 @@ var gpuBusyProcesses = []string{
 // DetectGPUBusyProcesses returns a list of running process names that are likely
 // using the GPU (best-effort, via tasklist). Used to warn the user before install.
 func DetectGPUBusyProcesses() []string {
-	cmd := exec.Command("tasklist", "/FO", "CSV", "/NH")
+	cmd := newHiddenCommand("tasklist", "/FO", "CSV", "/NH")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {

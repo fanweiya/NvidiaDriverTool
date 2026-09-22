@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os/exec"
 	"syscall"
 	"unsafe"
 )
@@ -68,7 +67,7 @@ func ApplyStabilityTweaks() ([]string, error) {
 	}
 
 	// 2. Set NVIDIA driver power management mode to persistence if nvidia-smi is available
-	cmd := exec.Command("nvidia-smi", "-pm", "1")
+	cmd := newHiddenCommand("nvidia-smi", "-pm", "1")
 	if err := cmd.Run(); err == nil {
 		logs = append(logs, "[POWER OPTIMIZED] Persistence Mode enabled via nvidia-smi")
 	}
