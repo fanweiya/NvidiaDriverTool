@@ -26,6 +26,7 @@ var (
 	procTranslateMessage     = user32.NewProc("TranslateMessage")
 	procDispatchMessageW     = user32.NewProc("DispatchMessageW")
 	procPostQuitMessage      = user32.NewProc("PostQuitMessage")
+	procPostMessageW         = user32.NewProc("PostMessageW")
 	procShowWindow           = user32.NewProc("ShowWindow")
 	procUpdateWindow         = user32.NewProc("UpdateWindow")
 	procSendMessageW         = user32.NewProc("SendMessageW")
@@ -92,6 +93,9 @@ const (
 	enLink          = 0x070B
 	wmNotify        = 0x004E
 
+	// Custom message to marshal UI work onto the GUI thread
+	wmAppRunTask = 0x0400 + 100 // WM_APP + 100
+
 	// Log colors (BGR)
 	colInfo    = 0x00333333 // dark charcoal
 	colOK      = 0x00007800 // green
@@ -157,6 +161,39 @@ func toUTF16(s string) *uint16 {
 	return ptr
 }
 
+// --- UI thread marshalling -------------------------------------------------
+// Win32 requires all control updates to run on the thread that created the
+// window. Worker goroutines never touch controls directly; they enqueue a
+// closure here and post WM_APP_RUN_TASK so the message loop runs it.
+
+var (
+	taskMu    sync.Mutex
+	taskQueue []func()
+)
+
+// postTask queues fn to run on the GUI thread and wakes the message loop.
+func (app *GUIApp) postTask(fn func()) {
+	taskMu.Lock()
+	taskQueue = append(taskQueue, fn)
+	taskMu.Unlock()
+	procPostMessageW.Call(app.hwndMain, wmAppRunTask, 0, 0)
+}
+
+// runQueuedTasks executes all pending tasks. Called on the GUI thread.
+func runQueuedTasks() {
+	for {
+		taskMu.Lock()
+		if len(taskQueue) == 0 {
+			taskMu.Unlock()
+			return
+		}
+		fn := taskQueue[0]
+		taskQueue = taskQueue[1:]
+		taskMu.Unlock()
+		fn()
+	}
+}
+
 // charFormatW mirrors CHARFORMAT2W (partial, enough to set text color)
 type charFormatW struct {
 	CbSize          uint32
@@ -220,39 +257,57 @@ func (app *GUIApp) appendLog(msg string) {
 	if app.hwndLogEdit == 0 {
 		return
 	}
-	text := msg + "\r\n"
-	// select end and apply color via CHARFORMAT2W
-	procSendMessageW.Call(app.hwndLogEdit, emSetSel, ^uintptr(0), ^uintptr(0))
-	var cf charFormatW
-	cf.CbSize = uint32(unsafe.Sizeof(cf))
-	cf.DwMask = cfmColor
-	cf.CrTextColor = logColor(msg)
-	procSendMessageW.Call(app.hwndLogEdit, emSetCharFormat, scfSelection, uintptr(unsafe.Pointer(&cf)))
-	textPtr := toUTF16(text)
-	procSendMessageW.Call(app.hwndLogEdit, emReplaceSel, 0, uintptr(unsafe.Pointer(textPtr)))
-	procSendMessageW.Call(app.hwndLogEdit, wmVScroll, sbBottom, 0)
+	app.postTask(func() {
+		text := msg + "\r\n"
+		// select end and apply color via CHARFORMAT2W
+		procSendMessageW.Call(app.hwndLogEdit, emSetSel, ^uintptr(0), ^uintptr(0))
+		var cf charFormatW
+		cf.CbSize = uint32(unsafe.Sizeof(cf))
+		cf.DwMask = cfmColor
+		cf.CrTextColor = logColor(msg)
+		procSendMessageW.Call(app.hwndLogEdit, emSetCharFormat, scfSelection, uintptr(unsafe.Pointer(&cf)))
+		textPtr := toUTF16(text)
+		procSendMessageW.Call(app.hwndLogEdit, emReplaceSel, 0, uintptr(unsafe.Pointer(textPtr)))
+		procSendMessageW.Call(app.hwndLogEdit, wmVScroll, sbBottom, 0)
+	})
 }
 
 func (app *GUIApp) setStatus(hwnd uintptr, text string) {
-	procSetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(toUTF16(text))))
-	procInvalidateRect.Call(hwnd, 0, 1)
+	app.postTask(func() {
+		procSetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(toUTF16(text))))
+		procInvalidateRect.Call(hwnd, 0, 1)
+	})
 }
 
 func (app *GUIApp) setProgress(percent int) {
-	procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, uintptr(percent), 0)
+	app.postTask(func() {
+		procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, uintptr(percent), 0)
+	})
 }
 
 func (app *GUIApp) setControlsEnabled(enabled bool) {
-	flag := uintptr(0)
-	if enabled {
-		flag = 1
-	}
-	procEnableWindow.Call(app.hwndBtnDetect, flag)
-	procEnableWindow.Call(app.hwndBtnQuery, flag)
-	procEnableWindow.Call(app.hwndBtnDown, flag)
-	procEnableWindow.Call(app.hwndBtnInst, flag)
-	procEnableWindow.Call(app.hwndBtnStab, flag)
-	procEnableWindow.Call(app.hwndBtnAuto, flag)
+	app.postTask(func() {
+		flag := uintptr(0)
+		if enabled {
+			flag = 1
+		}
+		procEnableWindow.Call(app.hwndBtnDetect, flag)
+		procEnableWindow.Call(app.hwndBtnQuery, flag)
+		procEnableWindow.Call(app.hwndBtnDown, flag)
+		procEnableWindow.Call(app.hwndBtnInst, flag)
+		procEnableWindow.Call(app.hwndBtnStab, flag)
+		procEnableWindow.Call(app.hwndBtnAuto, flag)
+	})
+}
+
+// isChecked reads a checkbox state on the GUI thread (safe from any goroutine).
+func (app *GUIApp) isChecked(hwnd uintptr) bool {
+	result := make(chan bool, 1)
+	app.postTask(func() {
+		res, _, _ := procSendMessageW.Call(hwnd, bmGetCheck, 0, 0)
+		result <- res == bstChecked
+	})
+	return <-result
 }
 
 // relocalize refreshes all static UI text after a language switch
@@ -309,6 +364,10 @@ func (app *GUIApp) relocalize() {
 
 func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	switch msg {
+	case wmAppRunTask:
+		// Run queued UI tasks on the GUI thread
+		runQueuedTasks()
+		return 0
 	case wmCommand:
 		ctrlID := int(wParam & 0xFFFF)
 		if globalApp != nil {
@@ -627,7 +686,9 @@ func (app *GUIApp) clearLog() {
 	if app.hwndLogEdit == 0 {
 		return
 	}
-	procSetWindowTextW.Call(app.hwndLogEdit, uintptr(unsafe.Pointer(toUTF16(""))))
+	app.postTask(func() {
+		procSetWindowTextW.Call(app.hwndLogEdit, uintptr(unsafe.Pointer(toUTF16(""))))
+	})
 }
 
 func (app *GUIApp) handleDetect() {
@@ -793,11 +854,8 @@ func (app *GUIApp) installInternal(silent bool) bool {
 		return false
 	}
 
-	resClean, _, _ := procSendMessageW.Call(app.hwndChkClean, bmGetCheck, 0, 0)
-	isClean := resClean == bstChecked
-
-	resTdr, _, _ := procSendMessageW.Call(app.hwndChkTdr, bmGetCheck, 0, 0)
-	isTdr := resTdr == bstChecked
+	isClean := app.isChecked(app.hwndChkClean)
+	isTdr := app.isChecked(app.hwndChkTdr)
 
 	if isTdr {
 		app.applyStability()
@@ -820,8 +878,18 @@ func (app *GUIApp) installInternal(silent bool) bool {
 }
 
 // pickDriverFile opens a Win32 open-file dialog for choosing an .exe installer.
-// Returns "" if the user cancels.
+// Returns "" if the user cancels. The modal dialog runs on the GUI thread; this
+// method blocks the calling worker until a result is available.
 func (app *GUIApp) pickDriverFile() string {
+	result := make(chan string, 1)
+	app.postTask(func() {
+		result <- app.showOpenFileDialog()
+	})
+	return <-result
+}
+
+// showOpenFileDialog must be called on the GUI thread.
+func (app *GUIApp) showOpenFileDialog() string {
 	const ofnAllowMultiSelect = 0x00000200
 	const ofnExplorer = 0x00080000
 	const ofnFileMustExist = 0x00001000
@@ -953,15 +1021,17 @@ func (app *GUIApp) promptManualDownload() {
 	const mbYesNo = 0x00000004
 	const mbIconWarning = 0x00000030
 	const idYes = 6
-	ret, _, _ := procMessageBoxW.Call(
-		app.hwndMain,
-		uintptr(unsafe.Pointer(toUTF16(T("popup_manual_body")))),
-		uintptr(unsafe.Pointer(toUTF16(T("popup_manual_title")))),
-		uintptr(mbYesNo|mbIconWarning),
-	)
-	if ret == idYes {
-		openURL("https://www.nvidia.com/en-us/drivers/")
-	}
+	app.postTask(func() {
+		ret, _, _ := procMessageBoxW.Call(
+			app.hwndMain,
+			uintptr(unsafe.Pointer(toUTF16(T("popup_manual_body")))),
+			uintptr(unsafe.Pointer(toUTF16(T("popup_manual_title")))),
+			uintptr(mbYesNo|mbIconWarning),
+		)
+		if ret == idYes {
+			openURL("https://www.nvidia.com/en-us/drivers/")
+		}
+	})
 }
 
 // openURL opens a URL in the default browser via ShellExecute
