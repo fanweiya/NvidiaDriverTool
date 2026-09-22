@@ -25,7 +25,7 @@ BADGES = [
     (14, 310),   # 3
     (14, 470),   # 4
     (14, 630),   # 5
-    (733, 53),   # 6 (centered inside the small toggle box)
+    (733, 80),   # 6 (below the toggle button, in the empty gap before area 2)
 ]
 RADIUS = 16
 
