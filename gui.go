@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -65,27 +66,27 @@ const (
 	bsAutoCheckBox = 0x00000003
 	bsPushButton   = 0x00000000
 
-	esMultiline    = 0x0004
-	esAutoVScroll  = 0x0040
-	esReadOnly     = 0x0800
+	esMultiline   = 0x0004
+	esAutoVScroll = 0x0040
+	esReadOnly    = 0x0800
 
-	wmSetFont    = 0x0030
-	wmSetText    = 0x000C
-	wmCommand    = 0x0111
-	wmClose      = 0x0010
-	wmDestroy    = 0x0002
-	wmVScroll    = 0x0115
+	wmSetFont = 0x0030
+	wmSetText = 0x000C
+	wmCommand = 0x0111
+	wmClose   = 0x0010
+	wmDestroy = 0x0002
+	wmVScroll = 0x0115
 
-	bmGetCheck   = 0x00F0
-	bmSetCheck   = 0x00F1
-	bstChecked   = 0x0001
+	bmGetCheck = 0x00F0
+	bmSetCheck = 0x00F1
+	bstChecked = 0x0001
 
-	pbmSetRange  = 0x0401
-	pbmSetPos    = 0x0402
-	emSetSel     = 0x00B1
-	emReplaceSel = 0x00C2
+	pbmSetRange     = 0x0401
+	pbmSetPos       = 0x0402
+	emSetSel        = 0x00B1
+	emReplaceSel    = 0x00C2
 	emSetBkgndColor = 0x0443
-	sbBottom     = 7
+	sbBottom        = 7
 
 	// RichEdit messages
 	emSetCharFormat = 0x0444
@@ -101,54 +102,54 @@ const (
 	wmAppRunTask = 0x0400 + 100 // WM_APP + 100
 
 	// Log colors (BGR)
-	colInfo    = 0x00333333 // dark charcoal
-	colOK      = 0x00007800 // green
-	colWarn    = 0x00008BD8 // orange
-	colError   = 0x000000C8 // red
-	colURL     = 0x00B25A00 // blue
+	colInfo  = 0x00333333 // dark charcoal
+	colOK    = 0x00007800 // green
+	colWarn  = 0x00008BD8 // orange
+	colError = 0x000000C8 // red
+	colURL   = 0x00B25A00 // blue
 
 	// Control IDs
-	idBtnDetect    = 1001
-	idBtnQuery     = 1002
-	idBtnDownload  = 1003
-	idBtnInstall   = 1004
-	idBtnAuto      = 1005
-	idChkClean     = 1006
-	idChkTdr       = 1007
-	idBtnStab      = 1008
-	idBtnLang      = 1009
+	idBtnDetect   = 1001
+	idBtnQuery    = 1002
+	idBtnDownload = 1003
+	idBtnInstall  = 1004
+	idBtnAuto     = 1005
+	idChkClean    = 1006
+	idChkTdr      = 1007
+	idBtnStab     = 1008
+	idBtnLang     = 1009
 )
 
 type GUIApp struct {
-	hwndMain       uintptr
-	hwndGpuName    uintptr
-	hwndGpuDriver  uintptr
-	hwndGpuStatus  uintptr
-	hwndMatchModel uintptr
-	hwndMatchVer   uintptr
-	hwndMatchSize  uintptr
-	hwndChkClean   uintptr
-	hwndChkTdr     uintptr
-	hwndProgressBar uintptr
-	hwndLogEdit    uintptr
-	hwndBtnDetect  uintptr
-	hwndBtnQuery   uintptr
-	hwndBtnDown    uintptr
-	hwndBtnInst    uintptr
-	hwndBtnStab    uintptr
-	hwndBtnAuto    uintptr
-	hwndBtnLang    uintptr
-	hwndGroupLocal uintptr
-	hwndGroupMatch uintptr
-	hwndGroupOpts  uintptr
+	hwndMain           uintptr
+	hwndGpuName        uintptr
+	hwndGpuDriver      uintptr
+	hwndGpuStatus      uintptr
+	hwndMatchModel     uintptr
+	hwndMatchVer       uintptr
+	hwndMatchSize      uintptr
+	hwndChkClean       uintptr
+	hwndChkTdr         uintptr
+	hwndProgressBar    uintptr
+	hwndLogEdit        uintptr
+	hwndBtnDetect      uintptr
+	hwndBtnQuery       uintptr
+	hwndBtnDown        uintptr
+	hwndBtnInst        uintptr
+	hwndBtnStab        uintptr
+	hwndBtnAuto        uintptr
+	hwndBtnLang        uintptr
+	hwndGroupLocal     uintptr
+	hwndGroupMatch     uintptr
+	hwndGroupOpts      uintptr
 	hwndLblGpuModel    uintptr
 	hwndLblGpuDriver   uintptr
 	hwndLblGpuBaseline uintptr
 	hwndLblMatchModel  uintptr
 	hwndLblMatchVer    uintptr
 	hwndLblMatchSize   uintptr
-	hFont          uintptr
-	hFontBold      uintptr
+	hFont              uintptr
+	hFontBold          uintptr
 
 	mu             sync.Mutex
 	busy           atomic.Bool
@@ -438,7 +439,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		hdc := wParam
 		ctl := lParam
 		brush, _, _ := procGetSysColorBrush.Call(15) // COLOR_BTNFACE
-		procSetBkMode.Call(hdc, 1)                  // TRANSPARENT
+		procSetBkMode.Call(hdc, 1)                   // TRANSPARENT
 
 		if globalApp != nil {
 			switch ctl {
@@ -628,8 +629,8 @@ func StartGUI() {
 			15, 355, 750, 190, 0)
 	} else {
 		procSendMessageW.Call(app.hwndLogEdit, emSetBkgndColor, 0, 0x00FFFFFF) // white background
-		procSendMessageW.Call(app.hwndLogEdit, emAutoURLDetect, 1, 0)           // enable URL detection
-		procSendMessageW.Call(app.hwndLogEdit, emSetEventMask, 0, enmLink)      // request EN_LINK notifications
+		procSendMessageW.Call(app.hwndLogEdit, emAutoURLDetect, 1, 0)          // enable URL detection
+		procSendMessageW.Call(app.hwndLogEdit, emSetEventMask, 0, enmLink)     // request EN_LINK notifications
 	}
 
 	// Control Buttons (6 across) + language toggle at top-right
@@ -833,7 +834,7 @@ func (app *GUIApp) downloadInternal() bool {
 	savedPath, err := DownloadDriverWithLog(app.driverInfo.DownloadURL, downloadDir, func(pct int, speedMB, currMB, totMB float64) {
 		app.setProgress(pct)
 		if pct/10 != lastLoggedProgress || pct == 100 {
-			lastLoggedProgress = pct/10
+			lastLoggedProgress = pct / 10
 			app.appendLog(fmt.Sprintf(T("info_progress"), pct, currMB, totMB, speedMB))
 		}
 	}, app.appendLog)
@@ -881,12 +882,16 @@ func (app *GUIApp) installInternal(silent bool) bool {
 	isClean := app.isChecked(app.hwndChkClean)
 	isTdr := app.isChecked(app.hwndChkTdr)
 
+	if !app.confirmBusyProcesses() {
+		app.appendLog(T("info_install_cancelled"))
+		return false
+	}
+
 	if isTdr {
 		app.applyStability()
 	}
 
 	app.appendLog(fmt.Sprintf(T("log_step_inst"), isClean))
-	app.warnBusyProcesses()
 	err := ExecuteDriverInstaller(installerPath, isClean, silent)
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_inst_fail"), err))
@@ -1014,6 +1019,25 @@ func (app *GUIApp) handleAuto() {
 	app.installInternal(true)
 }
 
+// confirmBusyProcesses asks before any installation-side changes, including TDR.
+func (app *GUIApp) confirmBusyProcesses() bool {
+	procs := DetectGPUBusyProcesses()
+	if len(procs) == 0 {
+		return true
+	}
+	app.appendLog(fmt.Sprintf(T("warn_busy_procs"), strings.Join(procs, ", ")))
+	message := fmt.Sprintf(T("popup_busy_body"), strings.Join(procs, "\r\n"))
+	result := make(chan bool, 1)
+	app.postTask(func() {
+		// MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2: default to cancelling.
+		choice, _, _ := procMessageBoxW.Call(app.hwndMain,
+			uintptr(unsafe.Pointer(toUTF16(message))),
+			uintptr(unsafe.Pointer(toUTF16(T("popup_busy_title")))), 0x131)
+		result <- choice == 1
+	})
+	return <-result
+}
+
 // warnBusyProcesses logs a warning listing programs that may be holding the GPU
 func (app *GUIApp) warnBusyProcesses() {
 	procs := DetectGPUBusyProcesses()
@@ -1080,7 +1104,7 @@ func (app *GUIApp) richTextRange(cpMin, cpMax int32) string {
 		return ""
 	}
 	type textRangeW struct {
-		ChRange struct{ CpMin, CpMax int32 }
+		ChRange   struct{ CpMin, CpMax int32 }
 		LpstrText *uint16
 	}
 	var tr textRangeW
