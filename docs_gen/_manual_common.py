@@ -197,6 +197,7 @@ def make_table(doc, headers, rows, cn, widths=None):
                 shade_cell(cells[ci], 'EAF1F8')
     if widths:
         for ci, w in enumerate(widths):
+            t.columns[ci].width = Cm(w)
             for row in t.rows:
                 row.cells[ci].width = Cm(w)
     doc.add_paragraph()
@@ -211,3 +212,56 @@ def add_picture_center(doc, img, width_cm, caption, cn):
     cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r = cap.add_run(caption)
     set_font(r, name_cn='微软雅黑' if cn else None, size=9.5, color=GREY)
+
+
+def finalize_manual(doc, cn):
+    """Apply semantic headings and prevent orphaned headings and split rows."""
+    from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
+    for style in doc.styles:
+        for border in style.element.xpath('./w:pPr/w:pBdr'):
+            border.getparent().remove(border)
+    for p in doc.paragraphs:
+        size = max([r.font.size.pt for r in p.runs if r.font.size], default=0)
+        style = {26: 'Title', 20: 'Subtitle', 15: 'Heading 1', 12.5: 'Heading 2'}.get(size)
+        if style:
+            p.style = style
+            p.paragraph_format.keep_with_next = True
+            for r in p.runs:
+                r.font.color.rgb = RGBColor(0, 0, 0)
+        if p.text.startswith(('Q：', 'Q:')) or p._p.xpath('.//w:drawing'):
+            p.paragraph_format.keep_with_next = True
+        following = p._p.getnext()
+        if following is not None and following.xpath('./w:pPr/w:shd'):
+            p.paragraph_format.keep_with_next = True
+        if p.text in ('参考资料 Microsoft Learn', 'References Microsoft Learn'):
+            p.paragraph_format.keep_with_next = True
+        if p._p.xpath('.//w:drawing'):
+            previous = p._p.getprevious()
+            if previous is not None and previous.tag == qn('w:p'):
+                from docx.text.paragraph import Paragraph
+                Paragraph(previous, p._parent).paragraph_format.keep_with_next = True
+        for r in p.runs:
+            if r.text == '▎':
+                r.text = ''
+        for border in p._p.xpath('./w:pPr/w:pBdr'):
+            border.getparent().remove(border)
+    for table in doc.tables:
+        table.autofit = False
+        borders = OxmlElement('w:tblBorders')
+        for edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+            border = OxmlElement('w:' + edge)
+            for key, value in [('val', 'single'), ('sz', '4'), ('color', 'D9D9D9')]:
+                border.set(qn('w:' + key), value)
+            borders.append(border)
+        table._tbl.tblPr.append(borders)
+        table.rows[0]._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+        for cell in table.rows[0].cells:
+            for p in cell.paragraphs:
+                p.paragraph_format.keep_with_next = True
+        for row in table.rows:
+            row._tr.get_or_add_trPr().append(OxmlElement('w:cantSplit'))
+            for cell in row.cells:
+                cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+                for p in cell.paragraphs:
+                    p.paragraph_format.space_before = Pt(3)
+                    p.paragraph_format.space_after = Pt(3)
