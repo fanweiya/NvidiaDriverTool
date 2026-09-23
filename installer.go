@@ -1,12 +1,15 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
+	"unsafe"
 )
 
 // ExecuteDriverInstaller launches the downloaded NVIDIA installer with clean and silent options
@@ -22,10 +25,46 @@ func ExecuteDriverInstaller(installerPath string, cleanInstall bool, silent bool
 	args = append(args, "-noreboot")
 
 	cmd := exec.Command(installerPath, args...)
-	if err := cmd.Start(); err != nil {
+	return startInstallerWithElevation(func() error {
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		return cmd.Process.Release()
+	}, func() error { return runInstallerElevated(installerPath, args) })
+}
+
+// Retry only ERROR_ELEVATION_REQUIRED; other launch failures must remain visible.
+func startInstallerWithElevation(start, elevate func() error) error {
+	err := start()
+	if errors.Is(err, syscall.Errno(740)) {
+		err = elevate()
+	}
+	if err != nil {
 		return fmt.Errorf("failed to start installer: %w", err)
 	}
+	return nil
+}
 
+// Ask Windows for consent without relaunching the tool or repeating TDR changes.
+func runInstallerElevated(path string, args []string) error {
+	file, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	parameters, err := syscall.UTF16PtrFromString(strings.Join(args, " "))
+	if err != nil {
+		return err
+	}
+	verb, _ := syscall.UTF16PtrFromString("runas")
+	result, _, callErr := procShellExecuteW.Call(0,
+		uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)),
+		uintptr(unsafe.Pointer(parameters)), 0, 1)
+	if result <= 32 {
+		if errors.Is(callErr, syscall.Errno(1223)) {
+			return fmt.Errorf("Windows administrator authorization was cancelled: %w", callErr)
+		}
+		return fmt.Errorf("Windows could not authorize the installer (ShellExecute code %d); run the tool as Administrator", result)
+	}
 	return nil
 }
 
