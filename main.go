@@ -73,6 +73,12 @@ func main() {
 
 	// Default to native Windows GUI
 	StartGUI()
+	// Force process termination: DestroyWindow has already been called and
+	// the message loop exited, but background goroutines (warm-up detection,
+	// network requests, etc.) may still be running. os.Exit ensures the
+	// process disappears from Task Manager immediately rather than lingering
+	// until every goroutine unwinds.
+	os.Exit(0)
 }
 
 // runSelfTest reports whether the RichEdit library loads and key features are wired.
