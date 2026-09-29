@@ -35,7 +35,7 @@ func main() {
 	attachConsoleIfNeeded()
 
 	cliMode := flag.Bool("cli", false, "Run in headless CLI mode")
-	tdrOnly := flag.Bool("tdr-only", false, "Apply TDR 60s registry tweaks and exit")
+	tdrOnly := flag.Bool("tdr-only", false, "Apply TDR 15s registry tweaks and exit")
 	autoMode := flag.Bool("auto", false, "Fully automated detect, query, download, and install")
 	silentInstall := flag.Bool("silent", false, "Execute driver installer silently")
 	customGPU := flag.String("gpu", "", "Manually specify target GPU model (e.g. 'RTX 4000 Ada')")
@@ -53,7 +53,7 @@ func main() {
 	}
 
 	if *tdrOnly {
-		fmt.Println("Applying TDR 60s registry tweaks...")
+		fmt.Println("Applying TDR 15s registry tweaks...")
 		logs, err := ApplyStabilityTweaks()
 		for _, l := range logs {
 			fmt.Println(l)

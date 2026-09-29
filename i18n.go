@@ -65,7 +65,7 @@ var zhStrings = map[string]string{
 	"btn_auto":     "⚡ 一键全自动部署",
 	"btn_lang":     "English",
 	"chk_clean":    "全新清洁安装模式 (-clean 自动彻底清除老驱动残留, 强烈推荐)",
-	"chk_tdr":      "自动应用系统稳态配置 (注入 TdrDelay=60s, 锁定最高性能)",
+	"chk_tdr":      "应用 TDR 超时保护 (TdrDelay=15s, 仅在排查 TDR 超时问题时启用)",
 
 	// Status placeholders
 	"st_detecting":   "正在探测硬件...",
@@ -136,7 +136,7 @@ var zhStrings = map[string]string{
 	"info_inst_waiting":     "[WAIT] 静默安装进行中,已等待 %s,请勿关机或重启...",
 	"info_inst_verified":    "[SUCCESS] 驱动安装完成并已验证,当前驱动版本: %s。建议重启电脑生效。",
 	"info_inst_reboot":      "[SUCCESS] 静默安装完成 (退出码 1),需要重启电脑后新驱动才生效。",
-	"info_tdr_elevated":     "[TDR OPTIMIZED] 已通过管理员权限完成 TdrDelay/TdrDdiDelay = 60 秒配置。",
+	"info_tdr_elevated":     "[TDR OPTIMIZED] 已通过管理员权限完成 TdrDelay/TdrDdiDelay = 15 秒配置。",
 	"info_tdr_skipped_auto": "[HINT] 一键部署为保持全程零交互,已跳过 TDR 稳态配置 (需要 UAC 提权)。如需应用,请单独点击【⑤ 稳态优化】。",
 	"info_uac_needed":       "[UAC] 安装驱动需要管理员权限,接下来会弹出 Windows 授权窗口,请点击【是】继续...",
 	"info_auto_silent":      "[AUTO] 一键全自动部署: 将执行静默安装,全程无需人工干预...",
@@ -148,7 +148,7 @@ var zhStrings = map[string]string{
 	"warn_manual_tip":  "[TIP] 在官网手动检索并下载与上方【官网匹配型号】一致的驱动 (%s, 版本 v%s)，\r\n         下载到系统【下载】目录后，直接点击【④ 执行驱动安装】即可自动识别安装。",
 
 	"warn_stab_only": "[INFO] 正在单独应用系统稳态配置...",
-	"info_stab_done": "[SUCCESS] 稳态配置应用完成。",
+	"info_stab_done": "[SUCCESS] 稳态配置已写入注册表。请重启电脑使 TDR 设置生效。",
 	"err_stab_fail":  "[ERROR] 稳态配置应用失败: %v",
 
 	"dlg_pick_driver": "选择 NVIDIA 驱动安装包",
@@ -208,7 +208,7 @@ var enStrings = map[string]string{
 	"btn_auto":     "⚡ Auto Deploy All",
 	"btn_lang":     "中文",
 	"chk_clean":    "Clean install (-clean removes old driver leftovers, recommended)",
-	"chk_tdr":      "Apply stability tweaks (TdrDelay=60s, max performance)",
+	"chk_tdr":      "TDR timeout guard (TdrDelay=15s, only for TDR troubleshooting)",
 
 	"st_detecting":   "Detecting hardware...",
 	"st_wait_detect": "Waiting for detection...",
@@ -277,7 +277,7 @@ var enStrings = map[string]string{
 	"info_inst_waiting":     "[WAIT] Silent install running, %s elapsed. Do not power off or reboot...",
 	"info_inst_verified":    "[SUCCESS] Install verified; current driver version: %s. Reboot to finalize.",
 	"info_inst_reboot":      "[SUCCESS] Silent install finished (exit code 1); reboot to activate the new driver.",
-	"info_tdr_elevated":     "[TDR OPTIMIZED] TdrDelay/TdrDdiDelay = 60s applied with administrator rights.",
+	"info_tdr_elevated":     "[TDR OPTIMIZED] TdrDelay/TdrDdiDelay = 15s applied with administrator rights.",
 	"info_tdr_skipped_auto": "[HINT] One-click deploy stays fully unattended, so the TDR tweak (needs UAC) was skipped. Click [5. Stability] separately to apply it.",
 	"info_uac_needed":       "[UAC] Installing a driver needs administrator rights. A Windows authorization prompt follows - click [Yes] to continue...",
 	"info_auto_silent":      "[AUTO] One-click deploy: will install silently with zero interaction...",
@@ -288,7 +288,7 @@ var enStrings = map[string]string{
 	"warn_manual_tip":  "[TIP] On that page, search for the model shown above and download the matching driver (%s, v%s)\r\n         into your Downloads folder, then click [4. Install Driver] - it will be detected automatically.",
 
 	"warn_stab_only": "[INFO] Applying stability tweaks only...",
-	"info_stab_done": "[SUCCESS] Stability tweaks applied.",
+	"info_stab_done": "[SUCCESS] Stability tweaks written to registry. Please reboot for TDR settings to take effect.",
 	"err_stab_fail":  "[ERROR] Failed to apply stability tweaks: %v",
 
 	"dlg_pick_driver": "Select NVIDIA Driver Installer",

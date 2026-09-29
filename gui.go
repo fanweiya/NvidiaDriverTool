@@ -1070,7 +1070,7 @@ func StartGUI() {
 
 	app.hwndChkTdr = app.createChildControl("BUTTON", T("chk_tdr"),
 		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 460, 280, 290, 20, idChkTdr)
-	procSendMessageW.Call(app.hwndChkTdr, bmSetCheck, bstChecked, 0)
+	// TDR checkbox defaults to unchecked: only enable for targeted TDR troubleshooting.
 
 	// Step node row: four equal labels across the top of the progress area. The
 	// bar below spans the same width, so a node lights up exactly when the fill
