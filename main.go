@@ -63,7 +63,7 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("Done.")
-		return
+		os.Exit(0) // ensure elevated child process terminates immediately
 	}
 
 	if *cliMode || *autoMode || *customGPU != "" {

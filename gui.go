@@ -44,6 +44,7 @@ var (
 	procFlashWindowEx        = user32.NewProc("FlashWindowEx")
 	getAsyncKeyState         = user32.NewProc("GetAsyncKeyState")
 	procGetModuleHandleW     = kernel32.NewProc("GetModuleHandleW")
+	procExitProcess         = kernel32.NewProc("ExitProcess")
 	procInitCommonControlsEx = comctl.NewProc("InitCommonControlsEx")
 	procCreateFontW          = gdi32.NewProc("CreateFontW")
 	procSetTextColor         = gdi32.NewProc("SetTextColor")
@@ -935,6 +936,10 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmDestroy:
 		procPostQuitMessage.Call(0)
+		// ExitProcess is the most reliable way to ensure the process disappears
+		// from Task Manager. os.Exit skips defers and may leave Go runtime
+		// cleanup unfinished; ExitProcess terminates at the OS level immediately.
+		procExitProcess.Call(0)
 		return 0
 	}
 	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
