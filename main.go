@@ -91,7 +91,7 @@ func runSelfTest() {
 func runCLI(auto bool, silent bool, manualGPU string) {
 	fmt.Println("=========================================================")
 	fmt.Println("  NVIDIA Official Driver Downloader & Deployer v1.0")
-	fmt.Println("  版权所有: 上海睿钰生物科技有限公司")
+	fmt.Println(T("log_copyright"))
 	fmt.Println("=========================================================")
 
 	// 1. Detect
@@ -145,7 +145,7 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 	fmt.Printf("Official URL:    %s\n", driver.DownloadURL)
 
 	if !auto {
-		fmt.Println("\nRun with '--auto' to download and install this driver automatically.")
+		fmt.Println(T("cli_no_auto_hint"))
 		return
 	}
 

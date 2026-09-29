@@ -179,7 +179,7 @@ var zhStrings = map[string]string{
 	"info_open_folder": "[SAVE] 驱动存储目录: %s （已下载文件在此目录中）",
 
 	// CLI
-	"cli_no_auto_hint": "\nRun with '--auto' to download and install this driver automatically.",
+	"cli_no_auto_hint": "\n提示: 添加 --auto 参数可自动下载并安装此驱动。",
 }
 
 var enStrings = map[string]string{
