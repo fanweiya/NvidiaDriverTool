@@ -65,7 +65,7 @@ var zhStrings = map[string]string{
 	"btn_auto":     "⚡ 一键全自动部署",
 	"btn_lang":     "English",
 	"chk_clean":    "全新清洁安装模式 (-clean 自动彻底清除老驱动残留, 强烈推荐)",
-	"chk_tdr":      "应用 TDR 超时保护 (TdrDelay=15s, 仅在排查 TDR 超时问题时启用)",
+	"chk_tdr":      "应用 TDR 超时保护 (TdrDelay=15s, 排查 TDR 时勾选)",
 
 	// Status placeholders
 	"st_detecting":   "正在探测硬件...",
@@ -208,7 +208,7 @@ var enStrings = map[string]string{
 	"btn_auto":     "⚡ Auto Deploy All",
 	"btn_lang":     "中文",
 	"chk_clean":    "Clean install (-clean removes old driver leftovers, recommended)",
-	"chk_tdr":      "TDR timeout guard (TdrDelay=15s, only for TDR troubleshooting)",
+	"chk_tdr":      "TDR timeout guard (TdrDelay=15s, check when debugging TDR)",
 
 	"st_detecting":   "Detecting hardware...",
 	"st_wait_detect": "Waiting for detection...",

@@ -1056,43 +1056,43 @@ func StartGUI() {
 	app.hwndLblMatchSize = app.createChildControl("STATIC", T("lbl_match_size"), wsVisible|wsChild, 30, 205, 110, 20, 0)
 	app.hwndMatchSize = app.createChildControl("STATIC", "---", wsVisible|wsChild, 145, 205, 590, 20, 0)
 
-	// Group 3: Deployment Options
-	app.hwndGroupOpts = app.createChildControl("BUTTON", T("group_options"), wsVisible|wsChild|bsGroupBox, 15, 255, 750, 60, 0)
+	// Group 3: Deployment Options (taller to fit two checkbox rows)
+	app.hwndGroupOpts = app.createChildControl("BUTTON", T("group_options"), wsVisible|wsChild|bsGroupBox, 15, 255, 750, 80, 0)
 	app.hwndChkClean = app.createChildControl("BUTTON", T("chk_clean"),
-		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 30, 280, 420, 20, idChkClean)
+		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 30, 278, 720, 20, idChkClean)
 	procSendMessageW.Call(app.hwndChkClean, bmSetCheck, bstChecked, 0)
 
 	app.hwndChkTdr = app.createChildControl("BUTTON", T("chk_tdr"),
-		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 460, 280, 290, 20, idChkTdr)
+		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 30, 302, 720, 20, idChkTdr)
 	// TDR checkbox defaults to unchecked: only enable for targeted TDR troubleshooting.
 
 	// Step node row: four equal labels across the top of the progress area. The
 	// bar below spans the same width, so a node lights up exactly when the fill
 	// reaches it. nodeW*4 matches the bar so node boundaries line up.
 	const nodeW = 187
-	app.hwndStepDetect = app.createChildControl("STATIC", T("node_detect"), wsVisible|wsChild, 15, 318, nodeW, 18, 0)
-	app.hwndStepQuery = app.createChildControl("STATIC", T("node_query"), wsVisible|wsChild, 15+nodeW, 318, nodeW, 18, 0)
-	app.hwndStepDownload = app.createChildControl("STATIC", T("node_download"), wsVisible|wsChild, 15+nodeW*2, 318, nodeW, 18, 0)
-	app.hwndStepInstall = app.createChildControl("STATIC", T("node_install"), wsVisible|wsChild, 15+nodeW*3, 318, 750-nodeW*3, 18, 0)
+	app.hwndStepDetect = app.createChildControl("STATIC", T("node_detect"), wsVisible|wsChild, 15, 338, nodeW, 18, 0)
+	app.hwndStepQuery = app.createChildControl("STATIC", T("node_query"), wsVisible|wsChild, 15+nodeW, 338, nodeW, 18, 0)
+	app.hwndStepDownload = app.createChildControl("STATIC", T("node_download"), wsVisible|wsChild, 15+nodeW*2, 338, nodeW, 18, 0)
+	app.hwndStepInstall = app.createChildControl("STATIC", T("node_install"), wsVisible|wsChild, 15+nodeW*3, 338, 750-nodeW*3, 18, 0)
 
 	// Progress Bar spans the full width, aligned with the nodes above.
 	// PBS_SMOOTH + an explicit 32-bit range and zero position: without the
 	// explicit reset the control can paint as full under visual themes.
-	app.hwndProgressBar = app.createChildControl("msctls_progress32", "", wsVisible|wsChild|pbsSmooth, 15, 340, 750, 22, 0)
+	app.hwndProgressBar = app.createChildControl("msctls_progress32", "", wsVisible|wsChild|pbsSmooth, 15, 360, 750, 22, 0)
 	procSendMessageW.Call(app.hwndProgressBar, pbmSetRange32, 0, 100)
 	procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, 0, 0)
-	app.hwndBtnPause = app.createChildControl("BUTTON", T("btn_pause"), wsChild|wsTabStop|bsPushButton, 631, 338, 134, 26, idBtnPause)
+	app.hwndBtnPause = app.createChildControl("BUTTON", T("btn_pause"), wsChild|wsTabStop|bsPushButton, 631, 358, 134, 26, idBtnPause)
 	app.showPauseButton(false, T("btn_pause")) // hidden until a download is in flight
 
 	// Log Box (RichEdit 2.0 for colored output, with EDIT fallback)
 	app.hwndLogEdit = app.createChildControl("RICHEDIT50W", "",
 		wsVisible|wsChild|wsBorder|esMultiline|esAutoVScroll|esReadOnly|wsVScroll,
-		15, 370, 750, 175, 0)
+		15, 390, 750, 155, 0)
 	if app.hwndLogEdit == 0 {
 		// Fallback to a plain EDIT control if RichEdit is unavailable
 		app.hwndLogEdit = app.createChildControl("EDIT", "",
 			wsVisible|wsChild|wsBorder|esMultiline|esAutoVScroll|esReadOnly|wsVScroll,
-			15, 370, 750, 175, 0)
+			15, 390, 750, 155, 0)
 	} else {
 		procSendMessageW.Call(app.hwndLogEdit, emSetBkgndColor, 0, 0x00FFFFFF) // white background
 		procSendMessageW.Call(app.hwndLogEdit, emAutoURLDetect, 1, 0)          // enable URL detection
