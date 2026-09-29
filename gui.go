@@ -689,6 +689,10 @@ func (app *GUIApp) startOperation(operation func()) {
 			app.setTitle("")
 			app.flashTaskbar()
 			app.resetProgressState()
+			// Reset bar position to 0 after standalone operations so it does not
+			// stay stuck at 100%. Pipeline (handleAuto) does NOT use startOperation,
+			// so its markAllStepsDone() is unaffected.
+			procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, 0, 0)
 		})
 		operation()
 	}()
@@ -1212,6 +1216,8 @@ func (app *GUIApp) handleDetectQuiet() {
 // segment toward the overall bar; standalone fills the whole bar on its own.
 func (app *GUIApp) detectInternal(pipeline bool) bool {
 	app.progress("detect", 0, T("node_detect"), pipeline)
+	// Intermediate checkpoint: detection started.
+	app.progress("detect", 30, T("node_detect"), pipeline)
 	app.mu.Lock()
 	app.detectedGPU = nil
 	app.mu.Unlock()
@@ -1225,6 +1231,8 @@ func (app *GUIApp) detectInternal(pipeline bool) bool {
 		app.setStatus(app.hwndGpuName, T("err_no_gpu"))
 		return false
 	}
+	// Intermediate checkpoint: GPU found, processing results.
+	app.progress("detect", 70, T("node_detect"), pipeline)
 
 	app.mu.Lock()
 	app.detectedGPU = info
@@ -1265,6 +1273,8 @@ func (app *GUIApp) queryInternal(pipeline bool) bool {
 
 	app.appendLog(T("log_step_query"))
 	app.progress("query", 0, T("node_query"), pipeline)
+	// Intermediate checkpoint: query just started.
+	app.progress("query", 10, T("node_query"), pipeline)
 	if len(app.productsCache) == 0 {
 		products, err := FetchMetadataWithLog(app.appendLog)
 		if err != nil {
@@ -1274,6 +1284,8 @@ func (app *GUIApp) queryInternal(pipeline bool) bool {
 		app.productsCache = products
 	}
 	app.appendLog(fmt.Sprintf(T("info_meta_ok"), len(app.productsCache)))
+	// Intermediate checkpoint: metadata loaded, about to match GPU model.
+	app.progress("query", 30, T("node_query"), pipeline)
 
 	matched, err := MatchGPU(app.detectedGPU.Name, app.productsCache)
 	if err != nil {
@@ -1285,6 +1297,8 @@ func (app *GUIApp) queryInternal(pipeline bool) bool {
 	app.appendLog(fmt.Sprintf(T("info_match_ok"), matched.ProductNameMeta))
 
 	app.appendLog(T("info_querying"))
+	// Intermediate checkpoint: model matched, now querying driver details.
+	app.progress("query", 60, T("node_query"), pipeline)
 	driver, err := QueryDriverWithLog(matched, app.appendLog)
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_query_fail"), err))
