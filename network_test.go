@@ -62,7 +62,7 @@ func TestInterruptedDownloadsResumeSafely(t *testing.T) {
 			}))
 			defer server.Close()
 			dir := t.TempDir()
-			file, err := downloadSources(server.Client(), []string{server.URL + "/driver.exe"}, dir, nil, nil, noRetrySleep, time.Second)
+			file, err := downloadSources(server.Client(), []string{server.URL + "/driver.exe"}, dir, nil, nil, noRetrySleep, time.Second, NewDownloadControl())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +90,7 @@ func TestStalledDownloadRecovers(t *testing.T) {
 		w.Write([]byte("MZ12345678"))
 	}))
 	defer server.Close()
-	if _, err := downloadSources(server.Client(), []string{server.URL + "/driver.exe"}, t.TempDir(), nil, nil, noRetrySleep, 100*time.Millisecond); err != nil {
+	if _, err := downloadSources(server.Client(), []string{server.URL + "/driver.exe"}, t.TempDir(), nil, nil, noRetrySleep, 100*time.Millisecond, NewDownloadControl()); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != 2 {
@@ -112,7 +112,7 @@ func TestRateLimitAndOfficialNodeFallback(t *testing.T) {
 	working := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("MZdriver")) }))
 	defer working.Close()
 	var delays []time.Duration
-	_, err := downloadSources(limited.Client(), []string{limited.URL + "/driver.exe", working.URL + "/driver.exe"}, t.TempDir(), nil, nil, func(d time.Duration) { delays = append(delays, d) }, time.Second)
+	_, err := downloadSources(limited.Client(), []string{limited.URL + "/driver.exe", working.URL + "/driver.exe"}, t.TempDir(), nil, nil, func(d time.Duration) { delays = append(delays, d) }, time.Second, NewDownloadControl())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestSavedMirrorIsTriedBeforeDefaultNode(t *testing.T) {
 	if _, err := downloadOnce(mirror.URL+"/driver.exe", dir, nil); err == nil {
 		t.Fatal("expected interruption")
 	}
-	_, err := downloadSources(mirror.Client(), []string{unavailable.URL + "/driver.exe", mirror.URL + "/driver.exe"}, dir, nil, nil, noRetrySleep, time.Second)
+	_, err := downloadSources(mirror.Client(), []string{unavailable.URL + "/driver.exe", mirror.URL + "/driver.exe"}, dir, nil, nil, noRetrySleep, time.Second, NewDownloadControl())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestLongRetryAfterDoesNotHammerService(t *testing.T) {
 		w.WriteHeader(429)
 	}))
 	defer server.Close()
-	_, err := downloadSources(server.Client(), []string{server.URL, server.URL}, t.TempDir(), nil, nil, func(time.Duration) { t.Fatal("must return long cooldown to caller") }, time.Second)
+	_, err := downloadSources(server.Client(), []string{server.URL, server.URL}, t.TempDir(), nil, nil, func(time.Duration) { t.Fatal("must return long cooldown to caller") }, time.Second, NewDownloadControl())
 	if err == nil || calls.Load() != 1 {
 		t.Fatalf("err=%v calls=%d", err, calls.Load())
 	}

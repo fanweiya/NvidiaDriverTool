@@ -138,8 +138,11 @@ func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
 	return nil, fmt.Errorf("could not match GPU '%s' with official NVIDIA database", rawName)
 }
 
+// reStripGPU is compiled once at package init rather than on every call.
+var reStripGPU = regexp.MustCompile(`(?i)\b(nvidia|geforce|graphics|display|adapter)\b`)
+
 func normalizeGPUName(name string) string {
-	name = regexp.MustCompile(`(?i)\b(nvidia|geforce|graphics|display|adapter)\b`).ReplaceAllString(name, "")
+	name = reStripGPU.ReplaceAllString(name, "")
 	return strings.Join(strings.Fields(strings.ToLower(name)), " ")
 }
 

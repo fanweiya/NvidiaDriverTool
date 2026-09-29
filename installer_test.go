@@ -23,7 +23,10 @@ func TestInstallerElevationFallback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			starts, elevations := 0, 0
-			err := startInstallerWithElevation(func() error { starts++; return tc.startErr }, func() error { elevations++; return tc.elevationErr })
+			_, err := startInstallerWithElevation(
+				func() (int, error) { starts++; return 0, tc.startErr },
+				func() (int, error) { elevations++; return 0, tc.elevationErr },
+			)
 			if starts != 1 || (elevations == 1) != tc.wantElevation || elevations > 1 {
 				t.Fatalf("unexpected launch attempts: start=%d elevation=%d", starts, elevations)
 			}

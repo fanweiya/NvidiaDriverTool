@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 var (
@@ -178,9 +179,24 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 
 	// 5. Install
 	fmt.Printf("\n[4/4] Executing NVIDIA installer (clean install = true, silent = %v)...\n", silent)
-	if err := ExecuteDriverInstaller(savedFile, true, silent); err != nil {
-		fmt.Printf("Install error: %v\n", err)
+	onWait := func(elapsed time.Duration) {
+		if silent {
+			fmt.Printf("\rInstaller running... %s   ", elapsed.Round(time.Second))
+		}
+	}
+	result, err := ExecuteDriverInstaller(savedFile, InstallOptions{CleanInstall: true, Silent: silent}, onWait)
+	if err != nil {
+		fmt.Printf("\nInstall error: %v\n", err)
 		return
 	}
-	fmt.Println("Installer successfully launched.")
+	fmt.Println()
+	if result.ExitCode != exitCodeSuccess && result.ExitCode != exitCodeRebootRequired {
+		fmt.Printf("Installer exited with code %d (may indicate a failed install).\n", result.ExitCode)
+		return
+	}
+	if result.RebootNeeded {
+		fmt.Println("Installer finished (exit code 1): reboot required to complete the installation.")
+		return
+	}
+	fmt.Println("Installer finished successfully.")
 }

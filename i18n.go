@@ -1,5 +1,7 @@
 package main
 
+import "sync/atomic"
+
 // Lang represents supported UI languages
 type Lang string
 
@@ -8,21 +10,23 @@ const (
 	LangEN Lang = "en"
 )
 
-// currentLang is the active UI language (default: Chinese)
-var currentLang = LangZH
+// currentLang is the active UI language (default: Chinese).
+// Atomic to avoid data races between the GUI thread (SetLang) and worker
+// goroutines that call T() via download/network callbacks.
+var currentLang atomic.Int32 // 0 = zh, 1 = en
 
 // SetLang switches the active language
 func SetLang(l Lang) {
 	if l == LangEN {
-		currentLang = LangEN
+		currentLang.Store(1)
 	} else {
-		currentLang = LangZH
+		currentLang.Store(0)
 	}
 }
 
 // T returns the localized string for the given key
 func T(key string) string {
-	if currentLang == LangEN {
+	if currentLang.Load() == 1 {
 		if s, ok := enStrings[key]; ok {
 			return s
 		}
@@ -54,6 +58,8 @@ var zhStrings = map[string]string{
 	"btn_detect":   "① 重新检测显卡",
 	"btn_query":    "② 检索官方驱动",
 	"btn_download": "③ 开始拉取驱动",
+	"btn_pause":    "⏸ 暂停下载",
+	"btn_resume":   "▶ 继续下载",
 	"btn_install":  "④ 执行驱动安装",
 	"btn_stab":     "⑤ 应用稳态配置",
 	"btn_auto":     "⚡ 一键全自动部署",
@@ -78,6 +84,22 @@ var zhStrings = map[string]string{
 	"log_step_down":   "[3/4] 开始从 NVIDIA 官方 CDN 高速拉取驱动包 (%s)...",
 	"log_step_inst":   "[4/4] 正在启动 NVIDIA 驱动安装程序 (清洁安装: %v)...",
 
+	// Step progress bar labels
+	"prog_idle":         "等待操作...",
+	"node_detect":       "① 检测硬件",
+	"node_query":        "② 查询驱动",
+	"node_download":     "③ 下载驱动",
+	"node_install":      "④ 安装驱动",
+	"node_detail":       "%s %d%%",
+	"eta_remaining":     "剩 %s",
+	"eta_installing":    "已用 %s · 通常需 2-5 分钟",
+	"prog_step_detect":  "步骤 1/4: 检测硬件",
+	"prog_step_query":   "步骤 2/4: 查询官方驱动",
+	"prog_step_install": "步骤 4/4: 安装驱动中",
+	"prog_step_done":    "完成 ✓",
+	"info_paused":       "[PAUSE] 下载已暂停,点击【继续下载】恢复 (已下载部分已保留,可断点续传)。",
+	"info_resumed":      "[RESUME] 下载已恢复。",
+
 	"err_detect_fail":  "[ERROR] 显卡检测失败: %v",
 	"err_no_gpu":       "未检测到 NVIDIA 显卡",
 	"warn_need_detect": "[WARN] 请先检测显卡！",
@@ -100,17 +122,24 @@ var zhStrings = map[string]string{
 	"tag_geforce":    "GeForce 官方驱动",
 	"tag_pro":        "Quadro / Enterprise 官方企业级认证驱动",
 
-	"info_save_dir": "[SAVE] 存储目录: %s",
-	"info_progress": "  -> 下载进度: %d%% (%.2f MB / %.2f MB) | 实时速度: %.2f MB/s",
-	"err_down_fail": "[ERROR] 下载驱动包失败: %v",
-	"info_down_ok":  "[SUCCESS] 驱动下载完成！文件路径: %s",
+	"info_save_dir":      "[SAVE] 存储目录: %s",
+	"info_progress":      "  -> 下载进度: %d%% (%.2f MB / %.2f MB) | 实时速度: %.2f MB/s",
+	"prog_step_download": "步骤 3/4: 下载中 %d%%",
+	"err_down_fail":      "[ERROR] 下载驱动包失败: %v",
+	"info_down_ok":       "[SUCCESS] 驱动下载完成！文件路径: %s",
 
-	"info_tdr_apply":   "[OPTIMIZE] 正在注入系统稳定性配置...",
-	"warn_tdr":         "[WARN] 稳态注入警告: %v",
-	"err_inst_fail":    "[ERROR] 启动安装程序失败: %v",
-	"info_inst_ok":     "[SUCCESS] NVIDIA 安装向导已成功拉起，请在弹出的界面中完成安装！安装完毕后重启电脑生效。",
-	"info_inst_silent": "[SUCCESS] 已启动静默安装 (全程无窗口,无需人工干预)。安装将在后台完成,完成后建议重启电脑生效。",
-	"info_auto_silent": "[AUTO] 一键全自动部署: 将执行静默安装,全程无需人工干预...",
+	"info_tdr_apply":        "[OPTIMIZE] 正在注入系统稳定性配置...",
+	"warn_tdr":              "[WARN] 稳态注入警告: %v",
+	"err_inst_fail":         "[ERROR] 启动安装程序失败: %v",
+	"err_inst_exit":         "[ERROR] 安装程序异常退出 (退出码 %d)。请查看 NVIDIA 安装日志: C:\\ProgramData\\NVIDIA Corporation\\NVIDIA Installer2",
+	"info_inst_ok":          "[SUCCESS] NVIDIA 安装向导已成功拉起，请在弹出的界面中完成安装！安装完毕后重启电脑生效。",
+	"info_inst_waiting":     "[WAIT] 静默安装进行中,已等待 %s,请勿关机或重启...",
+	"info_inst_verified":    "[SUCCESS] 驱动安装完成并已验证,当前驱动版本: %s。建议重启电脑生效。",
+	"info_inst_reboot":      "[SUCCESS] 静默安装完成 (退出码 1),需要重启电脑后新驱动才生效。",
+	"info_tdr_elevated":     "[TDR OPTIMIZED] 已通过管理员权限完成 TdrDelay/TdrDdiDelay = 60 秒配置。",
+	"info_tdr_skipped_auto": "[HINT] 一键部署为保持全程零交互,已跳过 TDR 稳态配置 (需要 UAC 提权)。如需应用,请单独点击【⑤ 稳态优化】。",
+	"info_uac_needed":       "[UAC] 安装驱动需要管理员权限,接下来会弹出 Windows 授权窗口,请点击【是】继续...",
+	"info_auto_silent":      "[AUTO] 一键全自动部署: 将执行静默安装,全程无需人工干预...",
 
 	// Download fallback / rate-limit hints
 	"warn_retry_proxy": "[RETRY] 直连下载失败，正在通过 EdgeMirror 边缘代理重试...",
@@ -139,6 +168,16 @@ var zhStrings = map[string]string{
 	"popup_manual_title": "下载多次失败",
 	"popup_manual_body":  "已连续多次下载失败,可能触发了 NVIDIA 官方风控。\r\n\r\n是否打开 NVIDIA 官方驱动检索页,手动下载驱动?\r\nhttps://www.nvidia.com/en-us/drivers/\r\n\r\n下载到“下载”目录后,回到本工具点击【④ 执行驱动安装】即可自动识别安装。",
 
+	// Close confirmation dialog
+	"popup_close_title": "确认关闭",
+	"popup_close_body":  "当前有操作正在进行（检测 / 查询 / 下载 / 安装）。\n\n强制关闭会丢失下载进度或中断安装。\n确定要关闭吗？",
+
+	// Window title states
+	"title_done": "完成 \u2713",
+
+	// Open folder hint after download
+	"info_open_folder": "[SAVE] 驱动存储目录: %s （已下载文件在此目录中）",
+
 	// CLI
 	"cli_no_auto_hint": "\nRun with '--auto' to download and install this driver automatically.",
 }
@@ -162,6 +201,8 @@ var enStrings = map[string]string{
 	"btn_detect":   "① Detect GPU",
 	"btn_query":    "② Query Driver",
 	"btn_download": "③ Download",
+	"btn_pause":    "⏸ Pause Download",
+	"btn_resume":   "▶ Resume Download",
 	"btn_install":  "④ Install Driver",
 	"btn_stab":     "⑤ Apply Stability",
 	"btn_auto":     "⚡ Auto Deploy All",
@@ -182,7 +223,23 @@ var enStrings = map[string]string{
 	"log_step_detect": "[1/4] Detecting local GPU and driver environment...",
 	"log_step_query":  "[2/4] Connecting to NVIDIA official metadata database...",
 	"log_step_down":   "[3/4] Downloading driver package from NVIDIA CDN (%s)...",
+	"node_detect":     "1. Detect",
+	"node_query":      "2. Query",
+	"node_download":   "3. Download",
+	"node_install":    "4. Install",
+	"node_detail":     "%s %d%%",
+	"eta_remaining":   "%s left",
+	"eta_installing":  "%s elapsed · usually 2-5 min",
 	"log_step_inst":   "[4/4] Launching NVIDIA driver installer (clean: %v)...",
+
+	// Step progress bar labels
+	"prog_idle":         "Waiting...",
+	"prog_step_detect":  "Step 1/4: Detecting hardware",
+	"prog_step_query":   "Step 2/4: Querying official driver",
+	"prog_step_install": "Step 4/4: Installing driver",
+	"prog_step_done":    "Done ✓",
+	"info_paused":       "[PAUSE] Download paused. Click [Resume Download] to continue (partial data kept for resuming).",
+	"info_resumed":      "[RESUME] Download resumed.",
 
 	"err_detect_fail":  "[ERROR] GPU detection failed: %v",
 	"err_no_gpu":       "No NVIDIA GPU detected",
@@ -206,17 +263,24 @@ var enStrings = map[string]string{
 	"tag_geforce":    "GeForce Official Driver",
 	"tag_pro":        "Quadro / Enterprise Certified Driver",
 
-	"info_save_dir": "[SAVE] Destination: %s",
-	"info_progress": "  -> Progress: %d%% (%.2f / %.2f MB) | Speed: %.2f MB/s",
-	"err_down_fail": "[ERROR] Driver download failed: %v",
-	"info_down_ok":  "[SUCCESS] Download complete: %s",
+	"info_save_dir":      "[SAVE] Destination: %s",
+	"info_progress":      "  -> Progress: %d%% (%.2f / %.2f MB) | Speed: %.2f MB/s",
+	"prog_step_download": "Step 3/4: Downloading %d%%",
+	"err_down_fail":      "[ERROR] Driver download failed: %v",
+	"info_down_ok":       "[SUCCESS] Download complete: %s",
 
-	"info_tdr_apply":   "[OPTIMIZE] Applying system stability tweaks...",
-	"warn_tdr":         "[WARN] Stability tweak warning: %v",
-	"err_inst_fail":    "[ERROR] Failed to launch installer: %v",
-	"info_inst_ok":     "[SUCCESS] NVIDIA installer launched. Finish it in the popup, then reboot.",
-	"info_inst_silent": "[SUCCESS] Silent install started (no windows, no interaction needed). It finishes in background; reboot afterwards.",
-	"info_auto_silent": "[AUTO] One-click deploy: will install silently with zero interaction...",
+	"info_tdr_apply":        "[OPTIMIZE] Applying system stability tweaks...",
+	"warn_tdr":              "[WARN] Stability tweak warning: %v",
+	"err_inst_fail":         "[ERROR] Failed to launch installer: %v",
+	"err_inst_exit":         "[ERROR] Installer exited abnormally (code %d). Check the NVIDIA install log: C:\\ProgramData\\NVIDIA Corporation\\NVIDIA Installer2",
+	"info_inst_ok":          "[SUCCESS] NVIDIA installer launched. Finish it in the popup, then reboot.",
+	"info_inst_waiting":     "[WAIT] Silent install running, %s elapsed. Do not power off or reboot...",
+	"info_inst_verified":    "[SUCCESS] Install verified; current driver version: %s. Reboot to finalize.",
+	"info_inst_reboot":      "[SUCCESS] Silent install finished (exit code 1); reboot to activate the new driver.",
+	"info_tdr_elevated":     "[TDR OPTIMIZED] TdrDelay/TdrDdiDelay = 60s applied with administrator rights.",
+	"info_tdr_skipped_auto": "[HINT] One-click deploy stays fully unattended, so the TDR tweak (needs UAC) was skipped. Click [5. Stability] separately to apply it.",
+	"info_uac_needed":       "[UAC] Installing a driver needs administrator rights. A Windows authorization prompt follows - click [Yes] to continue...",
+	"info_auto_silent":      "[AUTO] One-click deploy: will install silently with zero interaction...",
 
 	"warn_retry_proxy": "[RETRY] Direct download failed, retrying via EdgeMirror edge proxy...",
 	"warn_rate_limit":  "[HINT] Check the error above, network/proxy settings and disk space. Partial downloads are retained for resuming. Wait before retrying HTTP 429 responses.",
@@ -241,6 +305,16 @@ var enStrings = map[string]string{
 
 	"popup_manual_title": "Repeated Download Failures",
 	"popup_manual_body":  "The download has failed several times in a row - NVIDIA's CDN may be rate-limiting.\r\n\r\nOpen NVIDIA's official driver page to download manually?\r\nhttps://www.nvidia.com/en-us/drivers/\r\n\r\nSave it to your Downloads folder, then click [4. Install Driver] here - it will be detected automatically.",
+
+	// Close confirmation dialog
+	"popup_close_title": "Confirm Close",
+	"popup_close_body":  "An operation is currently running (detect / query / download / install).\n\nClosing now will lose download progress or interrupt installation.\nAre you sure you want to close?",
+
+	// Window title states
+	"title_done": "Done \u2713",
+
+	// Open folder hint after download
+	"info_open_folder": "[SAVE] Saved to folder: %s (downloaded file is in this directory)",
 
 	"cli_no_auto_hint": "\nRun with '--auto' to download and install this driver automatically.",
 }

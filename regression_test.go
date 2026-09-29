@@ -88,7 +88,7 @@ func TestLinkNotificationPackedLayout(t *testing.T) {
 func TestQueryFailureClearsPreviousDriver(t *testing.T) {
 	app := &GUIApp{matchedMeta: &ProductMeta{}, driverInfo: &DriverInfo{}, downloadedFile: "old.exe"}
 	defer runQueuedTasks()
-	if app.queryInternal() {
+	if app.queryInternal(false) {
 		t.Fatal("query succeeded without a GPU")
 	}
 	if app.matchedMeta != nil || app.driverInfo != nil || app.downloadedFile != "" {

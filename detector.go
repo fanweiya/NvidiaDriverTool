@@ -232,7 +232,9 @@ func readRegistryPathValue(subPath, valueName string) string {
 		uintptr(unsafe.Pointer(&valBuf[0])),
 		uintptr(unsafe.Pointer(&valSize)),
 	)
-	if ret == 0 {
+	// REG_SZ = 1; reject other types (REG_DWORD, REG_BINARY, etc.) to avoid
+	// misinterpreting binary data as UTF-16 and silently returning garbled strings.
+	if ret == 0 && valType == 1 {
 		return syscall.UTF16ToString(valBuf[:])
 	}
 	return ""
@@ -262,7 +264,10 @@ func checkCUDA129Compliance(info *LocalGPUInfo) {
 	}
 
 	var major, minor int
-	fmt.Sscanf(info.DriverVersion, "%d.%d", &major, &minor)
+	if _, err := fmt.Sscanf(info.DriverVersion, "%d.%d", &major, &minor); err != nil {
+		info.NeedsUpgrade = true // unparseable version; conservatively recommend upgrade
+		return
+	}
 	if major < 572 || (major == 572 && minor < 60) {
 		info.NeedsUpgrade = true
 	} else {
