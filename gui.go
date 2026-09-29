@@ -522,6 +522,8 @@ func (app *GUIApp) repaintStepLabels() {
 
 // setStepProgress maps a step name onto the shared progress bar and updates
 // the label text above it, e.g. "Step 3/4: Downloading 47%".
+// Both standalone and pipeline modes use the same segment mapping so that
+// the bar fills toward the correct node (e.g. query = 25-50%).
 func (app *GUIApp) setStepProgress(step string, percent int, label string) {
 	// Mirror onto the node row first so it tracks the same step transitions.
 	switch step {
@@ -533,8 +535,6 @@ func (app *GUIApp) setStepProgress(step string, percent int, label string) {
 		}
 	case "done":
 		app.setStepState("install", stepDone)
-	case "standalone":
-		app.resetStepState() // single-step runs own the bar, not the node row
 	}
 	// Update window title so the user sees progress from the taskbar.
 	switch step {
@@ -559,8 +559,6 @@ func (app *GUIApp) setStepProgress(step string, percent int, label string) {
 			pos = 2*stepSpanQuarter + percent*stepSpanQuarter/100
 		case "install":
 			pos = 3*stepSpanQuarter + percent*stepSpanQuarter/100
-		case "standalone": // single step on its own: fill the whole bar
-			pos = percent
 		case "done":
 			pos = 100
 		default:
@@ -619,10 +617,6 @@ func (app *GUIApp) stepProgressFromDownload(pct int, pipeline bool, eta *etaTrac
 	label := fmt.Sprintf(T("node_detail"), T("node_download"), pct)
 	if note := etaLabel(eta.update(speedMB), currMB, totMB); note != "" {
 		label += " · " + note
-	}
-	if !pipeline {
-		app.setStepProgress("standalone", pct, label)
-		return
 	}
 	app.setStepProgress("download", pct, label)
 }
@@ -1466,14 +1460,11 @@ func (app *GUIApp) installInternal(silent, pipeline bool) bool {
 	return app.reportInstallResult(result, beforeVersion, pipeline)
 }
 
-// progress routes progress updates. Standalone steps fill the full 0..100 bar;
-// pipeline steps accumulate toward the segment reserved for this phase.
+// progress routes progress updates to the shared bar and node row.
+// Both standalone and pipeline modes use the same step segment mapping so
+// that clicking "② Query Driver" fills the bar toward the query node (25-50%).
 func (app *GUIApp) progress(step string, percent int, label string, pipeline bool) {
 	if app.suppressProgress.Load() {
-		return
-	}
-	if !pipeline {
-		app.setStepProgress("standalone", percent, label)
 		return
 	}
 	app.setStepProgress(step, percent, label)
