@@ -678,18 +678,22 @@ func (app *GUIApp) startOperation(operation func()) {
 		return
 	}
 	go func() {
+		completed := false
 		defer app.postTask(func() {
 			app.busy.Store(false)
 			// Restore base title and flash taskbar so the user notices completion.
 			app.setTitle("")
 			app.flashTaskbar()
-			app.resetProgressState()
-			// Reset bar position to 0 after standalone operations so it does not
-			// stay stuck at 100%. Pipeline (handleAuto) does NOT use startOperation,
-			// so its markAllStepsDone() is unaffected.
-			procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, 0, 0)
+			if completed {
+				// Success: reset bar state and position for next operation.
+				app.resetProgressState()
+				procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, 0, 0)
+			}
+			// On failure the error state (red bar) is preserved so the user
+			// sees it; the next user action will reset it naturally.
 		})
 		operation()
+		completed = true
 	}()
 }
 
@@ -1663,7 +1667,9 @@ func (app *GUIApp) handleAuto() {
 		return
 	}
 	// One-click deploy installs silently for a zero-interaction pipeline
-	app.installInternal(true, true)
+	if !app.installInternal(true, true) {
+		app.resetStepState()
+	}
 }
 
 // confirmBusyProcesses asks before any installation-side changes, including TDR.
