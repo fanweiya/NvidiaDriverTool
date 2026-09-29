@@ -43,7 +43,8 @@ type DownloadControl struct {
 	mu       sync.Mutex
 	cond     *sync.Cond
 	paused   bool
-	abortFn  func() // cancels the HTTP transport, aborting all in-flight requests
+	aborted  bool     // set by Abort(); checked by retry loops to bail out
+	abortFn  func()   // cancels the HTTP transport, aborting all in-flight requests
 }
 
 func NewDownloadControl() *DownloadControl {
@@ -100,6 +101,7 @@ func (c *DownloadControl) SetAbortFunc(fn func()) {
 // Safe to call from any goroutine; does nothing if no abort func is set.
 func (c *DownloadControl) Abort() {
 	c.mu.Lock()
+	c.aborted = true
 	fn := c.abortFn
 	c.mu.Unlock()
 	if fn != nil {
@@ -110,6 +112,13 @@ func (c *DownloadControl) Abort() {
 	c.paused = false
 	c.cond.Broadcast()
 	c.mu.Unlock()
+}
+
+// Aborted reports whether Abort() has been called.
+func (c *DownloadControl) Aborted() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.aborted
 }
 
 func DownloadDriverWithLog(address, targetDir string, progress ProgressCallback, log NetworkLog) (string, error) {
@@ -171,6 +180,9 @@ func downloadSources(client *http.Client, sources []string, dir string, progress
 	var failures []error
 	for _, source := range sources {
 		for attempt := 0; attempt < networkAttempts; attempt++ {
+			if control != nil && control.Aborted() {
+				return "", fmt.Errorf("download aborted")
+			}
 			if log != nil {
 				log(fmt.Sprintf(T("network_attempt"), source, attempt+1, networkAttempts))
 			}
@@ -198,6 +210,9 @@ func downloadSources(client *http.Client, sources []string, dir string, progress
 			}
 			if log != nil {
 				log(fmt.Sprintf(T("network_retry"), delay))
+			}
+			if control != nil && control.Aborted() {
+				return "", fmt.Errorf("download aborted")
 			}
 			sleep(delay)
 		}
@@ -236,6 +251,14 @@ func downloadAttempt(client *http.Client, address, dir string, progress Progress
 	state, offset := loadResume(partial, address)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Wire context cancellation into the control so Abort() can cancel
+	// this in-flight HTTP request immediately, not just idle connections.
+	if control != nil {
+		control.SetAbortFunc(func() {
+			cancel()
+			client.CloseIdleConnections()
+		})
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if err != nil {
 		return "", err
