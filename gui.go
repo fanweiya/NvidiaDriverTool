@@ -44,7 +44,7 @@ var (
 	procFlashWindowEx        = user32.NewProc("FlashWindowEx")
 	getAsyncKeyState         = user32.NewProc("GetAsyncKeyState")
 	procGetModuleHandleW     = kernel32.NewProc("GetModuleHandleW")
-	procExitProcess         = kernel32.NewProc("ExitProcess")
+	procExitProcess          = kernel32.NewProc("ExitProcess")
 	procInitCommonControlsEx = comctl.NewProc("InitCommonControlsEx")
 	procCreateFontW          = gdi32.NewProc("CreateFontW")
 	procSetTextColor         = gdi32.NewProc("SetTextColor")
@@ -89,10 +89,10 @@ const (
 	bmSetCheck = 0x00F1
 	bstChecked = 0x0001
 
-	pbmSetRange     = 0x0401
-	pbmSetPos       = 0x0402
-	pbmSetRange32   = 0x0406 // 32-bit range: avoids 16-bit packing, 0..100
-	pbsSmooth       = 0x01   // PBS_SMOOTH: continuous fill instead of blocks
+	pbmSetRange   = 0x0401
+	pbmSetPos     = 0x0402
+	pbmSetRange32 = 0x0406 // 32-bit range: avoids 16-bit packing, 0..100
+	pbsSmooth     = 0x01   // PBS_SMOOTH: continuous fill instead of blocks
 	// PBM_SETSTATE / PBST_ERROR for progress bar error coloring
 	pbmSetState     = 0x0410
 	pbstError       = 2
@@ -118,7 +118,7 @@ const (
 	wmKeyDown = 0x0100
 
 	// FlashWindowEx flags
-	flashwAll     = 0x03 // FLASHW_CAPTION | FLASHW_TRAY
+	flashwAll       = 0x03 // FLASHW_CAPTION | FLASHW_TRAY
 	flashwTimernoFG = 0x0C // flash until foreground, then stop
 
 	// Log colors (BGR)
@@ -1062,12 +1062,13 @@ func StartGUI() {
 
 	// Group 3: Deployment Options (taller to fit two checkbox rows)
 	app.hwndGroupOpts = app.createChildControl("BUTTON", T("group_options"), wsVisible|wsChild|bsGroupBox, 15, 255, 750, 80, 0)
+	// Two checkboxes side by side on one row, split across the group width.
 	app.hwndChkClean = app.createChildControl("BUTTON", T("chk_clean"),
-		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 30, 278, 720, 20, idChkClean)
+		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 30, 295, 365, 20, idChkClean)
 	procSendMessageW.Call(app.hwndChkClean, bmSetCheck, bstChecked, 0)
 
 	app.hwndChkTdr = app.createChildControl("BUTTON", T("chk_tdr"),
-		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 30, 302, 720, 20, idChkTdr)
+		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 400, 295, 365, 20, idChkTdr)
 	// TDR checkbox defaults to unchecked: only enable for targeted TDR troubleshooting.
 
 	// Step node row: four equal labels across the top of the progress area. The
