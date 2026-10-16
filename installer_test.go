@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 )
@@ -34,5 +35,29 @@ func TestInstallerElevationFallback(t *testing.T) {
 				t.Fatalf("error = %v, want %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestVerifyDriverSignature(t *testing.T) {
+	// A standard Windows signed binary should verify successfully
+	sysBinary := `C:\Windows\explorer.exe`
+	if _, err := os.Stat(sysBinary); err == nil {
+		if err := VerifyDriverSignature(sysBinary); err != nil {
+			t.Fatalf("expected signed system binary to pass signature check: %v", err)
+		}
+	}
+
+	// An unsigned dummy file must fail signature verification
+	tmpFile := filepath.Join(t.TempDir(), "dummy.exe")
+	if err := os.WriteFile(tmpFile, []byte("MZdummycontent"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyDriverSignature(tmpFile); err == nil {
+		t.Fatal("expected unsigned file to fail signature verification, got nil")
+	}
+
+	// Non-existent file must fail
+	if err := VerifyDriverSignature(filepath.Join(t.TempDir(), "nonexistent.exe")); err == nil {
+		t.Fatal("expected missing file to fail signature verification, got nil")
 	}
 }

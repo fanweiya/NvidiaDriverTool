@@ -114,3 +114,70 @@ func TestOperationsCannotOverlap(t *testing.T) {
 		t.Fatalf("busy=%v calls=%d", app.busy.Load(), calls.Load())
 	}
 }
+
+func TestStartOperationPreservesErrorState(t *testing.T) {
+	app := &GUIApp{}
+	defer runQueuedTasks()
+
+	done := make(chan struct{})
+	app.startOperation(func() {
+		defer close(done)
+		app.setErrorProgress()
+	})
+	<-done
+
+	deadline := time.Now().Add(time.Second)
+	for app.busy.Load() && time.Now().Before(deadline) {
+		runQueuedTasks()
+		runtime.Gosched()
+	}
+
+	if !app.hasError.Load() {
+		t.Fatal("expected error state to be preserved after failing operation")
+	}
+
+	// Starting next operation should reset the error state
+	done2 := make(chan struct{})
+	app.startOperation(func() {
+		defer close(done2)
+	})
+	<-done2
+	for app.busy.Load() && time.Now().Before(deadline) {
+		runQueuedTasks()
+		runtime.Gosched()
+	}
+
+	if app.hasError.Load() {
+		t.Fatal("expected error state to be cleared when new operation starts")
+	}
+}
+
+func TestTDRBackupPersistence(t *testing.T) {
+	backup, logMsg, err := SaveTDRBackup()
+	if err != nil {
+		t.Fatalf("SaveTDRBackup failed: %v", err)
+	}
+	if backup == nil {
+		t.Fatal("expected non-nil backup")
+	}
+	if !strings.Contains(logMsg, "[BACKUP]") {
+		t.Fatalf("unexpected logMsg: %s", logMsg)
+	}
+
+	loaded, err := LoadTDRBackup()
+	if err != nil {
+		t.Fatalf("LoadTDRBackup failed: %v", err)
+	}
+	if loaded.HadDelay != backup.HadDelay || loaded.OrigDelay != backup.OrigDelay ||
+		loaded.HadDdi != backup.HadDdi || loaded.OrigDdi != backup.OrigDdi {
+		t.Fatalf("loaded backup mismatch: got %+v, want %+v", loaded, backup)
+	}
+}
+
+func TestRunCLIReturnsErrorOnFailure(t *testing.T) {
+	// Querying a non-existent GPU model must return a non-nil error
+	err := runCLI(false, false, "NonexistentNvidiaDevice_XYZ_12345")
+	if err == nil {
+		t.Fatal("expected runCLI to return error for invalid GPU, got nil")
+	}
+}

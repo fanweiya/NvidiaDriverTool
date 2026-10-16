@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -25,6 +29,77 @@ const (
 	// still detecting genuine GPU hangs quickly (default Windows value is 2s).
 	tdrDelaySec = 15
 )
+
+// TDRBackup records the pre-optimization state of registry TDR values.
+type TDRBackup struct {
+	HadDelay   bool      `json:"had_delay"`
+	OrigDelay  uint32    `json:"orig_delay"`
+	HadDdi     bool      `json:"had_ddi"`
+	OrigDdi    uint32    `json:"orig_ddi"`
+	BackupTime time.Time `json:"backup_time"`
+}
+
+func tdrBackupPath() string {
+	if appData := os.Getenv("LOCALAPPDATA"); appData != "" {
+		dir := filepath.Join(appData, "NvidiaDriverTool")
+		_ = os.MkdirAll(dir, 0755)
+		return filepath.Join(dir, "tdr_backup.json")
+	}
+	return filepath.Join(os.TempDir(), "nvidia_tdr_backup.json")
+}
+
+// SaveTDRBackup reads the current TDR settings from registry, persists them to
+// disk, and returns the backup object and a formatted log string.
+func SaveTDRBackup() (*TDRBackup, string, error) {
+	const graphicsDriversKey = `SYSTEM\CurrentControlSet\Control\GraphicsDrivers`
+	origDelay, hadDelay := readRegistryDword(graphicsDriversKey, "TdrDelay")
+	origDdi, hadDdi := readRegistryDword(graphicsDriversKey, "TdrDdiDelay")
+
+	backup := &TDRBackup{
+		HadDelay:   hadDelay,
+		OrigDelay:  origDelay,
+		HadDdi:     hadDdi,
+		OrigDdi:    origDdi,
+		BackupTime: time.Now(),
+	}
+
+	var saveErr error
+	data, err := json.MarshalIndent(backup, "", "  ")
+	if err == nil {
+		saveErr = os.WriteFile(tdrBackupPath(), data, 0644)
+	} else {
+		saveErr = err
+	}
+
+	var logMsg string
+	if hadDelay || hadDdi {
+		dStr, ddiStr := "(default 2)", "(default 5)"
+		if hadDelay {
+			dStr = fmt.Sprintf("%d", origDelay)
+		}
+		if hadDdi {
+			ddiStr = fmt.Sprintf("%d", origDdi)
+		}
+		logMsg = fmt.Sprintf("[BACKUP] Original TDR values: TdrDelay=%s (exists=%v), TdrDdiDelay=%s (exists=%v)", dStr, hadDelay, ddiStr, hadDdi)
+	} else {
+		logMsg = "[BACKUP] No existing TDR values found (Windows defaults: TdrDelay=2, TdrDdiDelay=5, neither existed in registry)"
+	}
+
+	return backup, logMsg, saveErr
+}
+
+// LoadTDRBackup loads the saved TDR backup from disk.
+func LoadTDRBackup() (*TDRBackup, error) {
+	data, err := os.ReadFile(tdrBackupPath())
+	if err != nil {
+		return nil, err
+	}
+	var backup TDRBackup
+	if err := json.Unmarshal(data, &backup); err != nil {
+		return nil, err
+	}
+	return &backup, nil
+}
 
 // readRegistryDword reads a DWORD value from HKLM. Returns (value, true) on
 // success and (0, false) when the value does not exist or has a different type.
@@ -67,20 +142,10 @@ func ApplyStabilityTweaks() ([]string, error) {
 	var logs []string
 	const graphicsDriversKey = `SYSTEM\CurrentControlSet\Control\GraphicsDrivers`
 
-	// Read original values before any changes (for rollback reference).
-	origDelay, hadDelay := readRegistryDword(graphicsDriversKey, "TdrDelay")
-	origDdi, hadDdi := readRegistryDword(graphicsDriversKey, "TdrDdiDelay")
-	if hadDelay || hadDdi {
-		dStr, ddiStr := "(default 2)", "(default 5)"
-		if hadDelay {
-			dStr = fmt.Sprintf("%d", origDelay)
-		}
-		if hadDdi {
-			ddiStr = fmt.Sprintf("%d", origDdi)
-		}
-		logs = append(logs, fmt.Sprintf("[BACKUP] Original TDR values: TdrDelay=%s, TdrDdiDelay=%s (restore in registry to revert)", dStr, ddiStr))
-	} else {
-		logs = append(logs, "[BACKUP] No existing TDR values found (Windows defaults: TdrDelay=2, TdrDdiDelay=5)")
+	// Read and persist original values before any changes (for rollback reference).
+	_, backupLog, _ := SaveTDRBackup()
+	if backupLog != "" {
+		logs = append(logs, backupLog)
 	}
 
 	// Open key with read + write access so we can verify our writes.

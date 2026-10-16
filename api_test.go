@@ -70,3 +70,45 @@ func TestMatchGPUExistingNames(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchGPULaptopVariants(t *testing.T) {
+	products := []ProductMeta{
+		{ProductTypeID: 1, ProductSeriesID: 127, ProductFamilyID: 1047, OperatingSystemID: 135, ProductNameMeta: "GeForce RTX 40 Series | GeForce RTX 4090 | Windows 11"},
+		{ProductTypeID: 1, ProductSeriesID: 128, ProductFamilyID: 1055, OperatingSystemID: 135, ProductNameMeta: "GeForce RTX 40 Series (Notebooks) | GeForce RTX 4090 Laptop GPU | Windows 11"},
+		{ProductTypeID: 3, ProductSeriesID: 132, ProductFamilyID: 1083, OperatingSystemID: 135, ProductNameMeta: "NVIDIA RTX PRO Series | NVIDIA RTX PRO 4000 Blackwell | Windows 11"},
+		{ProductTypeID: 3, ProductSeriesID: 134, ProductFamilyID: 1084, OperatingSystemID: 135, ProductNameMeta: "NVIDIA RTX PRO Series (Notebooks) | NVIDIA RTX PRO 4000 Blackwell Laptop GPU | Windows 11"},
+	}
+
+	// Desktop search should match desktop product, not notebook
+	gotDesktop, err := MatchGPU("RTX 4090", products)
+	if err != nil {
+		t.Fatalf("RTX 4090 match failed: %v", err)
+	}
+	if fmt.Sprint(gotDesktop.ProductFamilyID) != "1047" {
+		t.Fatalf("expected desktop 1047, got %+v", gotDesktop)
+	}
+
+	// Laptop search should match notebook product, not desktop
+	for _, laptopName := range []string{
+		"RTX 4090 Laptop GPU",
+		"NVIDIA GeForce RTX 4090 Laptop GPU",
+		"RTX 4090 Laptop",
+	} {
+		gotLaptop, err := MatchGPU(laptopName, products)
+		if err != nil {
+			t.Fatalf("%s match failed: %v", laptopName, err)
+		}
+		if fmt.Sprint(gotLaptop.ProductFamilyID) != "1055" {
+			t.Fatalf("%s expected laptop 1055, got %+v", laptopName, gotLaptop)
+		}
+	}
+
+	// Workstation laptop search should match workstation laptop product
+	gotWsLaptop, err := MatchGPU("NVIDIA RTX PRO 4000 Blackwell Laptop GPU", products)
+	if err != nil {
+		t.Fatalf("workstation laptop match failed: %v", err)
+	}
+	if fmt.Sprint(gotWsLaptop.ProductFamilyID) != "1084" {
+		t.Fatalf("expected workstation laptop 1084, got %+v", gotWsLaptop)
+	}
+}

@@ -4,19 +4,28 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 )
 
-// resolveFileName picks a sensible local file name, preferring the original URL
-// over the proxy wrapper and any Content-Disposition header
-func resolveFileName(downloadURL string, resp *http.Response) string {
-	// Strip proxy prefix so the real file name is used
-	name := downloadURL
-	if len(name) > len(edgeMirrorProxy) && name[:len(edgeMirrorProxy)] == edgeMirrorProxy {
-		name = name[len(edgeMirrorProxy):]
+// defaultDownloadDir returns the user's Downloads directory with robust fallbacks
+// to os.UserHomeDir() and os.TempDir() to prevent path degradation when
+// USERPROFILE is unset in non-interactive/system service sessions.
+func defaultDownloadDir() string {
+	if profile := os.Getenv("USERPROFILE"); profile != "" {
+		return filepath.Join(profile, "Downloads")
 	}
-	if parsed, err := url.Parse(name); err == nil && !strings.HasSuffix(parsed.Path, "/") {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, "Downloads")
+	}
+	return filepath.Join(os.TempDir(), "Downloads")
+}
+
+// resolveFileName picks a sensible local file name, preferring the URL path
+// and falling back to any Content-Disposition header.
+func resolveFileName(downloadURL string, resp *http.Response) string {
+	if parsed, err := url.Parse(downloadURL); err == nil && !strings.HasSuffix(parsed.Path, "/") {
 		if base := safeDownloadName(parsed.Path); base != "" {
 			return base
 		}

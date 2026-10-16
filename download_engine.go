@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,8 +18,6 @@ import (
 	"time"
 )
 
-// Recognize legacy URLs, but download only through official NVIDIA nodes.
-const edgeMirrorProxy = "https://edgemirror.fanweiya.workers.dev/proxy/"
 const nvidiaManualPage = "https://www.nvidia.com/en-us/drivers/"
 const maxConsecutiveFailures = 3
 
@@ -414,4 +414,18 @@ func validateDriverFile(path string) error {
 		return fmt.Errorf("download is not a Windows executable; check for a network login or error page")
 	}
 	return nil
+}
+
+// computeFileSHA256 computes the hexadecimal SHA-256 hash of a file.
+func computeFileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

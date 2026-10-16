@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -179,6 +178,7 @@ type GUIApp struct {
 
 	mu             sync.Mutex
 	busy           atomic.Bool
+	hasError       atomic.Bool
 	detectedGPU    *LocalGPUInfo
 	matchedMeta    *ProductMeta
 	driverInfo     *DriverInfo
@@ -370,6 +370,10 @@ func (app *GUIApp) flashTaskbar() {
 
 // setErrorProgress sets the progress bar to error (red) state.
 func (app *GUIApp) setErrorProgress() {
+	if app.suppressProgress.Load() {
+		return
+	}
+	app.hasError.Store(true)
 	app.postTask(func() {
 		procSendMessageW.Call(app.hwndProgressBar, pbmSetState, uintptr(pbstError), 0)
 	})
@@ -377,6 +381,7 @@ func (app *GUIApp) setErrorProgress() {
 
 // resetProgressState restores the progress bar to normal (green) state.
 func (app *GUIApp) resetProgressState() {
+	app.hasError.Store(false)
 	app.postTask(func() {
 		procSendMessageW.Call(app.hwndProgressBar, pbmSetState, 1, 0) // PBST_NORMAL
 	})
@@ -677,6 +682,7 @@ func (app *GUIApp) startOperation(operation func()) {
 	if !app.busy.CompareAndSwap(false, true) {
 		return
 	}
+	app.resetProgressState()
 	go func() {
 		completed := false
 		defer app.postTask(func() {
@@ -684,7 +690,7 @@ func (app *GUIApp) startOperation(operation func()) {
 			// Restore base title and flash taskbar so the user notices completion.
 			app.setTitle("")
 			app.flashTaskbar()
-			if completed {
+			if completed && !app.hasError.Load() {
 				// Success: reset bar state and position for next operation.
 				app.resetProgressState()
 				procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, 0, 0)
@@ -1233,6 +1239,7 @@ func (app *GUIApp) detectInternal(pipeline bool) bool {
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_detect_fail"), err))
 		app.setStatus(app.hwndGpuName, T("err_no_gpu"))
+		app.setErrorProgress()
 		return false
 	}
 	// Intermediate checkpoint: GPU found, processing results.
@@ -1272,6 +1279,7 @@ func (app *GUIApp) queryInternal(pipeline bool) bool {
 	app.clearDriverState()
 	if app.detectedGPU == nil {
 		app.appendLog(T("warn_need_detect"))
+		app.setErrorProgress()
 		return false
 	}
 
@@ -1283,6 +1291,7 @@ func (app *GUIApp) queryInternal(pipeline bool) bool {
 		products, err := FetchMetadataWithLog(app.appendLog)
 		if err != nil {
 			app.appendLog(fmt.Sprintf(T("err_meta_fail"), err))
+			app.setErrorProgress()
 			return false
 		}
 		app.productsCache = products
@@ -1294,6 +1303,7 @@ func (app *GUIApp) queryInternal(pipeline bool) bool {
 	matched, err := MatchGPU(app.detectedGPU.Name, app.productsCache)
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_match_fail"), err))
+		app.setErrorProgress()
 		return false
 	}
 	app.matchedMeta = matched
@@ -1306,6 +1316,7 @@ func (app *GUIApp) queryInternal(pipeline bool) bool {
 	driver, err := QueryDriverWithLog(matched, app.appendLog)
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_query_fail"), err))
+		app.setErrorProgress()
 		return false
 	}
 	app.driverInfo = driver
@@ -1335,7 +1346,7 @@ func (app *GUIApp) downloadInternal(pipeline bool) bool {
 
 	app.warnBusyProcesses()
 
-	downloadDir := filepath.Join(os.Getenv("USERPROFILE"), "Downloads")
+	downloadDir := defaultDownloadDir()
 	_ = os.MkdirAll(downloadDir, 0755)
 
 	app.appendLog(fmt.Sprintf(T("log_step_down"), app.driverInfo.FileSize))
@@ -1376,6 +1387,9 @@ func (app *GUIApp) downloadInternal(pipeline bool) bool {
 	}
 
 	app.downloadedFile = savedPath
+	if hash, err := computeFileSHA256(savedPath); err == nil {
+		app.appendLog(fmt.Sprintf("[SHA-256] %s", hash))
+	}
 	app.appendLog(fmt.Sprintf(T("info_down_ok"), savedPath))
 	// Show a clickable folder link so the user can quickly locate the file.
 	app.appendLog(fmt.Sprintf(T("info_open_folder"), downloadDir))
@@ -1425,6 +1439,13 @@ func (app *GUIApp) installInternal(silent, pipeline bool) bool {
 		}
 	} else if !app.confirmBusyProcesses() {
 		app.appendLog(T("info_install_cancelled"))
+		return false
+	}
+
+	// Verify digital signature before proceeding to elevation
+	if err := VerifyDriverSignature(installerPath); err != nil {
+		app.appendLog(fmt.Sprintf(T("err_inst_fail"), err))
+		app.setErrorProgress()
 		return false
 	}
 
@@ -1592,7 +1613,7 @@ func (app *GUIApp) showOpenFileDialog() string {
 		FlagsEx           uint32
 	}
 
-	initialDir := toUTF16(filepath.Join(os.Getenv("USERPROFILE"), "Downloads"))
+	initialDir := toUTF16(defaultDownloadDir())
 
 	var ofn openFileName
 	ofn.LStructSize = uint32(unsafe.Sizeof(ofn))
@@ -1627,6 +1648,7 @@ func (app *GUIApp) applyStability() {
 	}
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("warn_tdr"), err))
+		app.setErrorProgress()
 	} else {
 		app.appendLog(T("info_stab_done"))
 	}
@@ -1639,6 +1661,11 @@ func applyStabilityWithElevation() ([]string, error) {
 	if isElevated() {
 		return ApplyStabilityTweaks()
 	}
+
+	// Save original TDR values from parent process before elevating child,
+	// ensuring existing custom values are reliably preserved and recorded.
+	_, backupLog, _ := SaveTDRBackup()
+
 	code, err := runElevatedSelf("--tdr-only")
 	if err != nil {
 		return nil, err
@@ -1646,7 +1673,12 @@ func applyStabilityWithElevation() ([]string, error) {
 	if code != 0 {
 		return nil, fmt.Errorf("elevated stability helper exited with code %d (administrator consent declined?)", code)
 	}
-	return []string{T("info_tdr_elevated")}, nil
+	var logs []string
+	if backupLog != "" {
+		logs = append(logs, backupLog)
+	}
+	logs = append(logs, T("info_tdr_elevated"))
+	return logs, nil
 }
 
 func (app *GUIApp) handleAuto() {

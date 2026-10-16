@@ -73,63 +73,93 @@ func FetchMetadataWithLog(log NetworkLog) ([]ProductMeta, error) {
 	return products, nil
 }
 
+// isMobileGPU checks if a GPU name or metadata label indicates a mobile/laptop device.
+func isMobileGPU(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.Contains(lower, "laptop") ||
+		strings.Contains(lower, "notebook") ||
+		strings.Contains(lower, "mobile") ||
+		strings.Contains(lower, "max-q")
+}
+
 // MatchGPU matches a local GPU name against the NVIDIA product database
 func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
 	clean := normalizeGPUName(rawName)
 	if clean == "" {
 		return nil, fmt.Errorf("empty GPU model")
 	}
-	var best *ProductMeta
-	bestScore := -1
-	ambiguous := false
 	workstation := !strings.Contains(strings.ToLower(rawName), "geforce") &&
 		(strings.Contains(clean, "rtx") || strings.Contains(clean, "quadro")) &&
 		!strings.Contains(clean, "server")
 
-	for i := range products {
-		p := &products[i]
-		nameLower := strings.ToLower(p.ProductNameMeta)
-		parts := strings.Split(p.ProductNameMeta, "|")
-		if len(parts) != 3 {
-			continue
-		}
-		// Desktop RTX/Quadro searches must use the workstation category, not Data Center.
-		if workstation && fmt.Sprint(p.ProductTypeID) != "3" && fmt.Sprint(p.ProductTypeID) != "1" {
-			continue
+	targetIsMobile := isMobileGPU(rawName)
+
+	matchPass := func(allowMobileFallback bool) (*ProductMeta, error) {
+		var best *ProductMeta
+		bestScore := -1
+		ambiguous := false
+
+		for i := range products {
+			p := &products[i]
+			nameLower := strings.ToLower(p.ProductNameMeta)
+			parts := strings.Split(p.ProductNameMeta, "|")
+			if len(parts) != 3 {
+				continue
+			}
+			// Desktop RTX/Quadro searches must use the workstation category, not Data Center.
+			if workstation && fmt.Sprint(p.ProductTypeID) != "3" && fmt.Sprint(p.ProductTypeID) != "1" {
+				continue
+			}
+
+			// Match hardware form factor: mobile vs desktop.
+			pIsMobile := isMobileGPU(nameLower)
+			if targetIsMobile && !pIsMobile {
+				continue
+			}
+			if !targetIsMobile && pIsMobile && !allowMobileFallback {
+				continue
+			}
+
+			// Ensure target OS is Windows 10/11 64-bit
+			if !strings.Contains(nameLower, "windows 11") && !strings.Contains(nameLower, "windows 10 64-bit") {
+				continue
+			}
+
+			// Match only the model segment, with token boundaries, not the series label.
+			model := normalizeGPUName(parts[1])
+			if model != clean && !strings.HasPrefix(model, clean+" ") {
+				continue
+			}
+			score := 0
+			if model == clean {
+				score += 10
+			}
+			if strings.Contains(nameLower, "windows 11") {
+				score++
+			}
+			if score > bestScore {
+				best, bestScore, ambiguous = p, score, false
+			} else if score == bestScore && (fmt.Sprint(p.ProductFamilyID) != fmt.Sprint(best.ProductFamilyID) ||
+				fmt.Sprint(p.ProductSeriesID) != fmt.Sprint(best.ProductSeriesID)) {
+				ambiguous = true
+			}
 		}
 
-		// Filter out laptop/notebook variants for industrial desktop workstations
-		if strings.Contains(nameLower, "notebook") || strings.Contains(nameLower, "laptop") {
-			continue
+		if ambiguous {
+			return nil, fmt.Errorf("multiple NVIDIA models match '%s'; specify the full GPU model", rawName)
 		}
-
-		// Ensure target OS is Windows 10/11 64-bit
-		if !strings.Contains(nameLower, "windows 11") && !strings.Contains(nameLower, "windows 10 64-bit") {
-			continue
-		}
-
-		// Match only the model segment, with token boundaries, not the series label.
-		model := normalizeGPUName(parts[1])
-		if model != clean && !strings.HasPrefix(model, clean+" ") {
-			continue
-		}
-		score := 0
-		if model == clean {
-			score += 10
-		}
-		if strings.Contains(nameLower, "windows 11") {
-			score++
-		}
-		if score > bestScore {
-			best, bestScore, ambiguous = p, score, false
-		} else if score == bestScore && (fmt.Sprint(p.ProductFamilyID) != fmt.Sprint(best.ProductFamilyID) ||
-			fmt.Sprint(p.ProductSeriesID) != fmt.Sprint(best.ProductSeriesID)) {
-			ambiguous = true
-		}
+		return best, nil
 	}
 
-	if ambiguous {
-		return nil, fmt.Errorf("multiple NVIDIA models match '%s'; specify the full GPU model", rawName)
+	best, err := matchPass(false)
+	if err != nil {
+		return nil, err
+	}
+	if best == nil && !targetIsMobile {
+		best, err = matchPass(true)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if best != nil {
 		return best, nil

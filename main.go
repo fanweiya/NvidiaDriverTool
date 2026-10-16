@@ -4,7 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -15,19 +15,61 @@ var (
 	procGetStdHandle  = kernel32Main.NewProc("GetStdHandle")
 )
 
-const attachParentProcess = ^uintptr(0)
-const stdOutputHandle = ^uintptr(11) + 1 // (DWORD)-11
+const (
+	attachParentProcess = ^uintptr(0)
+	stdOutputHandle     = ^uintptr(11) + 1 // (DWORD)-11
+	stdErrorHandle      = ^uintptr(12) + 1 // (DWORD)-12
+)
 
-// attachConsoleIfNeeded attaches to the parent console only when the process was
-// launched from a terminal. When started by double-click (GUI subsystem, no
-// inherited stdout handle) it does nothing, so no console window ever flashes.
-func attachConsoleIfNeeded() {
-	// If we already inherit a valid stdout handle, a parent console exists.
-	h, _, _ := procGetStdHandle.Call(stdOutputHandle)
-	if h == 0 || h == ^uintptr(0) {
-		return // GUI launch: no console, skip attach to avoid a flashing console window
+func isValidHandle(h uintptr) bool {
+	return h != 0 && h != ^uintptr(0)
+}
+
+// isCLIMode determines if the process was launched with command-line arguments.
+func isCLIMode() bool {
+	for _, arg := range os.Args[1:] {
+		lower := strings.ToLower(arg)
+		if strings.Contains(lower, "cli") ||
+			strings.Contains(lower, "auto") ||
+			strings.Contains(lower, "tdr") ||
+			strings.Contains(lower, "gpu") ||
+			strings.Contains(lower, "selftest") ||
+			strings.Contains(lower, "help") ||
+			lower == "-h" || lower == "/h" || lower == "/?" {
+			return true
+		}
 	}
-	procAttachConsole.Call(attachParentProcess)
+	return false
+}
+
+// attachConsoleIfNeeded attaches to the parent console only when running in CLI
+// mode and standard output/error are not already redirected to a file or pipe.
+func attachConsoleIfNeeded() {
+	if !isCLIMode() {
+		return // GUI launch: avoid console attachment to prevent flashing
+	}
+
+	hOut, _, _ := procGetStdHandle.Call(stdOutputHandle)
+	hErr, _, _ := procGetStdHandle.Call(stdErrorHandle)
+	outRedirected := isValidHandle(hOut)
+	errRedirected := isValidHandle(hErr)
+
+	ret, _, _ := procAttachConsole.Call(attachParentProcess)
+	if ret == 0 {
+		return // Failed to attach to parent console
+	}
+
+	// Reopen standard handles to CONOUT$ if not already redirected
+	if !outRedirected {
+		if conout, err := os.OpenFile("CONOUT$", os.O_RDWR, 0); err == nil {
+			os.Stdout = conout
+		}
+	}
+	if !errRedirected {
+		if conout, err := os.OpenFile("CONOUT$", os.O_RDWR, 0); err == nil {
+			os.Stderr = conout
+		}
+	}
 }
 
 func main() {
@@ -67,7 +109,9 @@ func main() {
 	}
 
 	if *cliMode || *autoMode || *customGPU != "" {
-		runCLI(*autoMode, *silentInstall, *customGPU)
+		if err := runCLI(*autoMode, *silentInstall, *customGPU); err != nil {
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -94,7 +138,7 @@ func runSelfTest() {
 	fmt.Printf("[SELFTEST] i18n keys: zh=%d en=%d\n", len(zhStrings), len(enStrings))
 }
 
-func runCLI(auto bool, silent bool, manualGPU string) {
+func runCLI(auto bool, silent bool, manualGPU string) error {
 	fmt.Println("=========================================================")
 	fmt.Println("  NVIDIA Official Driver Downloader & Deployer v1.0")
 	fmt.Println(T("log_copyright"))
@@ -116,7 +160,7 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 		gpu, err = DetectLocalGPU()
 		if err != nil {
 			fmt.Printf("Error: %v\n", err)
-			return
+			return err
 		}
 		fmt.Printf("Detected GPU:    %s\n", gpu.Name)
 		fmt.Printf("Current Driver:  %s\n", gpu.DriverVersion)
@@ -129,20 +173,20 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 	products, err := FetchMetadataWithLog(logNetwork)
 	if err != nil {
 		fmt.Printf("Error fetching metadata: %v\n", err)
-		return
+		return err
 	}
 
 	matched, err := MatchGPU(gpu.Name, products)
 	if err != nil {
 		fmt.Printf("Error matching model: %v\n", err)
-		return
+		return err
 	}
 	fmt.Printf("Matched Model:   %s\n", matched.ProductNameMeta)
 
 	driver, err := QueryDriverWithLog(matched, logNetwork)
 	if err != nil {
 		fmt.Printf("Error querying driver: %v\n", err)
-		return
+		return err
 	}
 	proLabel := driver.Name
 	fmt.Printf("Latest Driver:   v%s [%s]\n", driver.Version, proLabel)
@@ -152,11 +196,11 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 
 	if !auto {
 		fmt.Println(T("cli_no_auto_hint"))
-		return
+		return nil
 	}
 
 	// 3. Download
-	destDir := filepath.Join(os.Getenv("USERPROFILE"), "Downloads")
+	destDir := defaultDownloadDir()
 	fmt.Printf("\n[3/4] Downloading driver to %s...\n", destDir)
 	savedFile, err := DownloadDriverWithLog(driver.DownloadURL, destDir, func(pct int, speedMB, currMB, totMB float64) {
 		fmt.Printf("\rProgress: %3d%% (%.1f MB / %.1f MB) | Speed: %.2f MB/s", pct, currMB, totMB, speedMB)
@@ -169,9 +213,12 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 			fmt.Println(T("warn_manual_page"))
 			fmt.Printf(T("warn_manual_tip")+"\n", matched.ProductNameMeta, driver.Version)
 		}
-		return
+		return err
 	}
 	fmt.Printf("Downloaded file: %s\n", savedFile)
+	if hash, err := computeFileSHA256(savedFile); err == nil {
+		fmt.Printf("SHA-256:         %s\n", hash)
+	}
 
 	// 4. Apply TDR
 	fmt.Println("\n[Applying Stability Tweaks]...")
@@ -193,16 +240,17 @@ func runCLI(auto bool, silent bool, manualGPU string) {
 	result, err := ExecuteDriverInstaller(savedFile, InstallOptions{CleanInstall: true, Silent: silent}, onWait)
 	if err != nil {
 		fmt.Printf("\nInstall error: %v\n", err)
-		return
+		return err
 	}
 	fmt.Println()
 	if result.ExitCode != exitCodeSuccess && result.ExitCode != exitCodeRebootRequired {
 		fmt.Printf("Installer exited with code %d (may indicate a failed install).\n", result.ExitCode)
-		return
+		return fmt.Errorf("installer exited with code %d", result.ExitCode)
 	}
 	if result.RebootNeeded {
 		fmt.Println("Installer finished (exit code 1): reboot required to complete the installation.")
-		return
+		return nil
 	}
 	fmt.Println("Installer finished successfully.")
+	return nil
 }

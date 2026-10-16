@@ -10,13 +10,9 @@ import (
 )
 
 func TestDownloadURLFileNames(t *testing.T) {
-	for _, raw := range []string{
-		"https://example.com/597.06-driver.exe?token=abc",
-		edgeMirrorProxy + "https://example.com/597.06-driver.exe?token=abc",
-	} {
-		if got := resolveFileName(raw, nil); got != "597.06-driver.exe" {
-			t.Fatalf("filename = %q", got)
-		}
+	raw := "https://example.com/597.06-driver.exe?token=abc"
+	if got := resolveFileName(raw, nil); got != "597.06-driver.exe" {
+		t.Fatalf("filename = %q", got)
 	}
 	resp := &http.Response{Header: http.Header{"Content-Disposition": {`attachment; filename="driver.exe"; size=10`}}}
 	if got := resolveFileName("https://example.com/", resp); got != "driver.exe" {

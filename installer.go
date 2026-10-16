@@ -36,6 +36,9 @@ type InstallResult struct {
 // onWait (optional) is invoked about every second so callers can show that the
 // silent installer is still running.
 func ExecuteDriverInstaller(installerPath string, opts InstallOptions, onWait func(elapsed time.Duration)) (InstallResult, error) {
+	if err := VerifyDriverSignature(installerPath); err != nil {
+		return InstallResult{}, fmt.Errorf("refusing to execute unverified driver installer: %w", err)
+	}
 	args := installerArgs(opts)
 	code, err := startInstallerWithElevation(
 		// setup.exe is a console-subsystem binary, so a silent run must have its
@@ -327,3 +330,82 @@ func containsVersionLike(s string) bool {
 }
 
 func isDigit(b byte) bool { return b >= '0' && b <= '9' }
+
+var (
+	wintrustDLL        = syscall.NewLazyDLL("wintrust.dll")
+	procWinVerifyTrust = wintrustDLL.NewProc("WinVerifyTrust")
+)
+
+var winTrustActionGenericVerifyV2 = syscall.GUID{
+	Data1: 0x00AAC56B,
+	Data2: 0xCD44,
+	Data3: 0x11D0,
+	Data4: [8]byte{0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE},
+}
+
+type winTrustFileInfo struct {
+	cbStruct      uint32
+	pcwszFilePath *uint16
+	hFile         uintptr
+	pgKnownSubject uintptr
+}
+
+type winTrustData struct {
+	cbStruct            uint32
+	pPolicyCallbackData uintptr
+	pSIPClientData      uintptr
+	dwUIChoice          uint32
+	fdwRevocationChecks uint32
+	dwUnionChoice       uint32
+	pFile               uintptr
+	dwStateAction       uint32
+	hStateData          uintptr
+	pwszURLReference    uintptr
+	dwProvFlags         uint32
+	dwUIContext         uint32
+	pCertServerCheck    uintptr
+}
+
+const (
+	wtdChoiceFile        = 1
+	wtdUINone            = 2
+	wtdRevokeNone        = 0
+	wtdStateactionIgnore = 0
+	wtdSaferFlag         = 0x00000100
+)
+
+// VerifyDriverSignature verifies the Authenticode digital signature of an installer
+// executable using Windows WinVerifyTrust. Returns nil if the signature is valid.
+func VerifyDriverSignature(filePath string) error {
+	if _, err := os.Stat(filePath); err != nil {
+		return err
+	}
+	filePathW, err := syscall.UTF16PtrFromString(filePath)
+	if err != nil {
+		return err
+	}
+
+	var fileInfo winTrustFileInfo
+	fileInfo.cbStruct = uint32(unsafe.Sizeof(fileInfo))
+	fileInfo.pcwszFilePath = filePathW
+
+	var trustData winTrustData
+	trustData.cbStruct = uint32(unsafe.Sizeof(trustData))
+	trustData.dwUIChoice = wtdUINone
+	trustData.fdwRevocationChecks = wtdRevokeNone
+	trustData.dwUnionChoice = wtdChoiceFile
+	trustData.pFile = uintptr(unsafe.Pointer(&fileInfo))
+	trustData.dwStateAction = wtdStateactionIgnore
+	trustData.dwProvFlags = wtdSaferFlag
+
+	ret, _, _ := procWinVerifyTrust.Call(
+		^uintptr(0), // INVALID_HANDLE_VALUE = (HWND)-1
+		uintptr(unsafe.Pointer(&winTrustActionGenericVerifyV2)),
+		uintptr(unsafe.Pointer(&trustData)),
+	)
+	status := int32(ret)
+	if status != 0 {
+		return fmt.Errorf("digital signature verification failed (code 0x%08X); installer may be corrupted, untrusted, or unsigned", uint32(status))
+	}
+	return nil
+}

@@ -144,13 +144,9 @@ func TestFindLatestDriverInDownloads(t *testing.T) {
 // downloader
 // ---------------------------------------------------------------------------
 
-func TestResolveFileNameStripsProxy(t *testing.T) {
+func TestResolveFileNameDirectURL(t *testing.T) {
 	raw := "https://us.download.nvidia.com/Windows/616.92/616.92-desktop.exe"
-	got := resolveFileName(edgeMirrorProxy+raw, nil)
-	if got != "616.92-desktop.exe" {
-		t.Errorf("proxy prefix not stripped: %q", got)
-	}
-	got = resolveFileName(raw, nil)
+	got := resolveFileName(raw, nil)
 	if got != "616.92-desktop.exe" {
 		t.Errorf("direct URL basename wrong: %q", got)
 	}
@@ -249,5 +245,33 @@ func TestLogColor(t *testing.T) {
 		if got := logColor(c.msg); got != c.want {
 			t.Errorf("logColor(%q)=%#x want %#x", c.msg, got, c.want)
 		}
+	}
+}
+
+func TestComputeFileSHA256(t *testing.T) {
+	tmpFile := filepath.Join(t.TempDir(), "test_sha.bin")
+	if err := os.WriteFile(tmpFile, []byte("hello nvidia driver tool"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := computeFileSHA256(tmpFile)
+	if err != nil {
+		t.Fatalf("computeFileSHA256 failed: %v", err)
+	}
+	want := "f269fe9655e23e3006f7c69d2a1749972fa45ac40de8065d80c1e3455c8908ca"
+	if hash != want {
+		t.Fatalf("hash mismatch: got %s, want %s", hash, want)
+	}
+}
+
+func TestDefaultDownloadDir(t *testing.T) {
+	dir := defaultDownloadDir()
+	if dir == "" {
+		t.Fatal("expected non-empty download dir")
+	}
+	if !filepath.IsAbs(dir) {
+		t.Fatalf("expected absolute path, got %q", dir)
+	}
+	if !strings.HasSuffix(dir, "Downloads") {
+		t.Fatalf("expected suffix 'Downloads', got %q", dir)
 	}
 }
