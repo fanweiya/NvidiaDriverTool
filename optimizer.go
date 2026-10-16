@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -16,6 +17,10 @@ var (
 	procRegSetValueExW     = advapi32.NewProc("RegSetValueExW")
 	procRegQueryValueExW   = advapi32.NewProc("RegQueryValueExW")
 	procRegCloseKey        = advapi32.NewProc("RegCloseKey")
+
+	localTDRBackupMu sync.Mutex
+	procCreateMutexW = kernel32.NewProc("CreateMutexW")
+	procReleaseMutex = kernel32.NewProc("ReleaseMutex")
 )
 
 const (
@@ -23,6 +28,8 @@ const (
 	keySetValue      = 0x0002
 	keyQueryValue    = 0x0001
 	regDword         = 4
+
+	waitAbandoned = 0x00000080
 
 	// tdrDelaySec is the recommended TDR timeout. 15 seconds is enough to
 	// prevent most AI-inference / rendering false-positive timeouts while
@@ -56,6 +63,80 @@ func tdrBackupPath() string {
 	return filepath.Join(os.TempDir(), "nvidia_tdr_backup.json")
 }
 
+// acquireCrossProcessTDRLock acquires a Windows named mutex to serialize TDR backup
+// operations across multiple instances or elevated child processes.
+func acquireCrossProcessTDRLock() (func(), error) {
+	mutexName, _ := syscall.UTF16PtrFromString("Local\\NvidiaDriverTool_TDR_Backup_Mutex")
+	hMutex, _, err := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(mutexName)))
+	if hMutex == 0 {
+		return func() {}, fmt.Errorf("failed to create cross-process mutex: %w", err)
+	}
+
+	ret, _, _ := procWaitForSingleObject.Call(hMutex, 5000)
+	if ret != waitObject0 && ret != waitAbandoned {
+		procCloseHandle.Call(hMutex)
+		return func() {}, fmt.Errorf("timeout waiting for cross-process TDR lock (code 0x%x)", ret)
+	}
+
+	unlock := func() {
+		procReleaseMutex.Call(hMutex)
+		procCloseHandle.Call(hMutex)
+	}
+	return unlock, nil
+}
+
+// writeTDRBackupExclusive creates and writes the TDR backup file using O_EXCL.
+// If the file already exists, it returns os.ErrExist and does NOT overwrite.
+func writeTDRBackupExclusive(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	if _, err := f.Write(data); err != nil {
+		_ = os.Remove(path) // Clean up partial file on write failure
+		return err
+	}
+	return f.Sync()
+}
+
+// loadTDRBackupWithRetry attempts to load the saved TDR backup from disk, retrying
+// briefly if another process is actively writing the file (e.g. 0-byte or partial JSON).
+func loadTDRBackupWithRetry(attempts int, delay time.Duration) (*TDRBackup, error) {
+	path := tdrBackupPath()
+	var lastErr error
+
+	for i := 0; i < attempts; i++ {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil, err
+			}
+			lastErr = err
+			time.Sleep(delay)
+			continue
+		}
+
+		if len(data) == 0 {
+			lastErr = fmt.Errorf("backup file is empty")
+			time.Sleep(delay)
+			continue
+		}
+
+		var backup TDRBackup
+		if err := json.Unmarshal(data, &backup); err != nil {
+			lastErr = fmt.Errorf("invalid backup format: %w", err)
+			time.Sleep(delay)
+			continue
+		}
+
+		return &backup, nil
+	}
+
+	return nil, lastErr
+}
+
 // formatBackupLog formats a human-readable log message describing the backed up TDR values.
 func formatBackupLog(b *TDRBackup, preserved bool) string {
 	prefix := "[BACKUP] Original TDR values"
@@ -80,10 +161,22 @@ func formatBackupLog(b *TDRBackup, preserved bool) string {
 
 // SaveTDRBackup reads the current TDR settings from registry, persists them to
 // disk if no prior backup exists, and returns the baseline backup and log string.
-// If an initial backup is already present on disk, it is preserved without modification
-// so subsequent optimization runs do not overwrite the initial configuration.
+// It is protected by both an in-process mutex and a cross-process named mutex,
+// along with exclusive non-overwriting file creation to guarantee atomicity
+// even if two tool instances are launched concurrently for the first time.
 func SaveTDRBackup() (*TDRBackup, string, error) {
-	if existing, err := LoadTDRBackup(); err == nil && existing != nil {
+	// Synchronize goroutines within the same process.
+	localTDRBackupMu.Lock()
+	defer localTDRBackupMu.Unlock()
+
+	// Synchronize multiple concurrent processes via Windows named mutex.
+	unlockProc, lockErr := acquireCrossProcessTDRLock()
+	if lockErr == nil {
+		defer unlockProc()
+	}
+
+	// Double-checked locking: check if another process finished writing the baseline.
+	if existing, err := loadTDRBackupWithRetry(5, 20*time.Millisecond); err == nil && existing != nil {
 		return existing, formatBackupLog(existing, true), nil
 	}
 
@@ -104,24 +197,23 @@ func SaveTDRBackup() (*TDRBackup, string, error) {
 		return nil, "", fmt.Errorf("failed to encode TDR backup: %w", err)
 	}
 
-	if err := os.WriteFile(tdrBackupPath(), data, 0644); err != nil {
+	// Atomic, non-overwriting creation: O_EXCL prevents overriding an existing backup.
+	if err := writeTDRBackupExclusive(tdrBackupPath(), data); err != nil {
+		if os.IsExist(err) {
+			// Another concurrent instance completed file creation first; load its baseline.
+			if existing, loadErr := loadTDRBackupWithRetry(10, 20*time.Millisecond); loadErr == nil && existing != nil {
+				return existing, formatBackupLog(existing, true), nil
+			}
+		}
 		return nil, "", fmt.Errorf("failed to write TDR backup file: %w", err)
 	}
 
 	return backup, formatBackupLog(backup, false), nil
 }
 
-// LoadTDRBackup loads the saved TDR backup from disk.
+// LoadTDRBackup loads the saved TDR backup from disk with retry protection.
 func LoadTDRBackup() (*TDRBackup, error) {
-	data, err := os.ReadFile(tdrBackupPath())
-	if err != nil {
-		return nil, err
-	}
-	var backup TDRBackup
-	if err := json.Unmarshal(data, &backup); err != nil {
-		return nil, err
-	}
-	return &backup, nil
+	return loadTDRBackupWithRetry(5, 20*time.Millisecond)
 }
 
 // readRegistryDword reads a DWORD value from HKLM. Returns (value, true) on

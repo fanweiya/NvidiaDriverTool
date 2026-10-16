@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -254,4 +255,116 @@ func TestRunCLIReturnsErrorOnFailure(t *testing.T) {
 		t.Fatal("expected runCLI to return error for invalid GPU, got nil")
 	}
 }
+
+func TestTDRBackupConcurrentRaceCondition(t *testing.T) {
+	tdrBackupDir = t.TempDir()
+	defer func() { tdrBackupDir = "" }()
+
+	const concurrentWorkers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, concurrentWorkers)
+	backups := make(chan *TDRBackup, concurrentWorkers)
+
+	for i := 0; i < concurrentWorkers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b, _, err := SaveTDRBackup()
+			if err != nil {
+				errs <- err
+				return
+			}
+			backups <- b
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+	close(backups)
+
+	for err := range errs {
+		t.Fatalf("concurrent SaveTDRBackup failed: %v", err)
+	}
+
+	var first *TDRBackup
+	for b := range backups {
+		if first == nil {
+			first = b
+		} else if b.HadDelay != first.HadDelay || b.OrigDelay != first.OrigDelay ||
+			b.HadDdi != first.HadDdi || b.OrigDdi != first.OrigDdi {
+			t.Fatalf("inconsistent backup returned across concurrent callers: got %+v, want %+v", b, first)
+		}
+	}
+
+	// Verify the persisted file matches the returned baseline
+	loaded, err := LoadTDRBackup()
+	if err != nil {
+		t.Fatalf("failed to load persisted backup: %v", err)
+	}
+	if loaded.HadDelay != first.HadDelay || loaded.OrigDelay != first.OrigDelay {
+		t.Fatalf("persisted backup does not match concurrent result: got %+v, want %+v", loaded, first)
+	}
+}
+
+func TestLoadTDRBackupInFlightRetry(t *testing.T) {
+	tdrBackupDir = t.TempDir()
+	defer func() { tdrBackupDir = "" }()
+
+	targetPath := tdrBackupPath()
+	// Create an empty (0-byte) file simulating an in-flight creation
+	emptyFile, err := os.Create(targetPath)
+	if err != nil {
+		t.Fatalf("failed to create dummy in-flight file: %v", err)
+	}
+	_ = emptyFile.Close()
+
+	expected := &TDRBackup{
+		HadDelay:   true,
+		OrigDelay:  2,
+		HadDdi:     true,
+		OrigDdi:    5,
+		BackupTime: time.Now(),
+	}
+
+	// In background, populate the file after a short delay
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		data, _ := json.Marshal(expected)
+		_ = os.WriteFile(targetPath, data, 0644)
+	}()
+
+	loaded, err := loadTDRBackupWithRetry(10, 20*time.Millisecond)
+	if err != nil {
+		t.Fatalf("loadTDRBackupWithRetry failed to wait for in-flight write: %v", err)
+	}
+	if loaded.OrigDelay != 2 || loaded.OrigDdi != 5 {
+		t.Fatalf("unexpected loaded data: %+v", loaded)
+	}
+}
+
+func TestWriteTDRBackupExclusiveNoOverwrite(t *testing.T) {
+	tempDir := t.TempDir()
+	filePath := filepath.Join(tempDir, "tdr_backup.json")
+
+	initialData := []byte(`{"orig_delay":2}`)
+	if err := writeTDRBackupExclusive(filePath, initialData); err != nil {
+		t.Fatalf("first exclusive write failed: %v", err)
+	}
+
+	overwritingData := []byte(`{"orig_delay":15}`)
+	err := writeTDRBackupExclusive(filePath, overwritingData)
+	if err == nil {
+		t.Fatal("expected writeTDRBackupExclusive to fail on existing file, but succeeded")
+	}
+	if !os.IsExist(err) {
+		t.Fatalf("expected os.ErrExist, got: %v", err)
+	}
+
+	// Verify original file content was not overwritten
+	currentData, _ := os.ReadFile(filePath)
+	if string(currentData) != string(initialData) {
+		t.Fatalf("file content was overwritten: got %s, want %s", string(currentData), string(initialData))
+	}
+}
+
 
