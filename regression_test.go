@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -406,6 +407,64 @@ func TestCrossProcessMutexThreadAffinity(t *testing.T) {
 		unlock()
 	}
 }
+
+func TestSaveTDRBackupAbortsWhenLockCannotBeAcquired(t *testing.T) {
+	tdrBackupDir = t.TempDir()
+	defer func() { tdrBackupDir = "" }()
+
+	// Pre-create a valid baseline backup file
+	initial := &TDRBackup{HadDelay: true, OrigDelay: 2, BackupTime: time.Now()}
+	data, _ := json.Marshal(initial)
+	if err := os.WriteFile(tdrBackupPath(), data, 0644); err != nil {
+		t.Fatalf("failed to seed initial backup: %v", err)
+	}
+
+	// Shorten lock timeout for fast deterministic testing
+	tdrMutexTimeoutMs = 50
+	defer func() { tdrMutexTimeoutMs = 5000 }()
+
+	// Hold the named mutex from a separate goroutine pinned to its OS thread
+	lockAcquired := make(chan struct{})
+	releaseLock := make(chan struct{})
+
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+
+		mutexName, _ := syscall.UTF16PtrFromString("Local\\NvidiaDriverTool_TDR_Backup_Mutex")
+		hMutex, _, _ := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(mutexName)))
+		defer procCloseHandle.Call(hMutex)
+
+		procWaitForSingleObject.Call(hMutex, 5000)
+		close(lockAcquired)
+
+		<-releaseLock
+		procReleaseMutex.Call(hMutex)
+	}()
+
+	<-lockAcquired
+	defer close(releaseLock)
+
+	// Since the lock is held by another thread, SaveTDRBackup must abort immediately
+	// without attempting to delete, overwrite, or mutate the existing backup.
+	_, _, err := SaveTDRBackup()
+	if err == nil {
+		t.Fatal("expected SaveTDRBackup to fail when mutex cannot be acquired")
+	}
+	if !strings.Contains(err.Error(), "failed to acquire cross-process TDR lock") {
+		t.Fatalf("unexpected error message: %v", err)
+	}
+
+	// Verify the existing valid backup was NOT deleted or altered
+	loaded, err := LoadTDRBackup()
+	if err != nil {
+		t.Fatalf("existing backup file was deleted or corrupted: %v", err)
+	}
+	if loaded.OrigDelay != 2 {
+		t.Fatalf("existing backup was modified: got %+v", loaded)
+	}
+}
+
 
 
 

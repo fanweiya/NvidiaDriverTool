@@ -64,6 +64,10 @@ func tdrBackupPath() string {
 	return filepath.Join(os.TempDir(), "nvidia_tdr_backup.json")
 }
 
+// tdrMutexTimeoutMs specifies the cross-process mutex acquisition timeout in milliseconds.
+// Defaults to 5000ms; can be lowered during unit tests.
+var tdrMutexTimeoutMs uint32 = 5000
+
 // acquireCrossProcessTDRLock acquires a Windows named mutex to serialize TDR backup
 // operations across multiple instances or elevated child processes.
 // Because Win32 mutex ownership is bound to the calling OS thread, runtime.LockOSThread
@@ -85,7 +89,11 @@ func acquireCrossProcessTDRLock() (func(), error) {
 		return func() {}, fmt.Errorf("failed to create cross-process mutex: %w", err)
 	}
 
-	ret, _, _ := procWaitForSingleObject.Call(hMutex, 5000)
+	timeout := tdrMutexTimeoutMs
+	if timeout == 0 {
+		timeout = 5000
+	}
+	ret, _, _ := procWaitForSingleObject.Call(hMutex, uintptr(timeout))
 	if ret != waitObject0 && ret != waitAbandoned {
 		procCloseHandle.Call(hMutex)
 		unlockThread()
@@ -201,9 +209,10 @@ func SaveTDRBackup() (*TDRBackup, string, error) {
 
 	// Synchronize multiple concurrent processes via Windows named mutex.
 	unlockProc, lockErr := acquireCrossProcessTDRLock()
-	if lockErr == nil {
-		defer unlockProc()
+	if lockErr != nil {
+		return nil, "", fmt.Errorf("failed to acquire cross-process TDR lock: %w", lockErr)
 	}
+	defer unlockProc()
 
 	// Double-checked locking: check if another process finished writing the baseline.
 	if existing, err := loadTDRBackupWithRetry(5, 20*time.Millisecond); err == nil && existing != nil {
