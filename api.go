@@ -79,7 +79,8 @@ func isMobileGPU(name string) bool {
 	return strings.Contains(lower, "laptop") ||
 		strings.Contains(lower, "notebook") ||
 		strings.Contains(lower, "mobile") ||
-		strings.Contains(lower, "max-q")
+		strings.Contains(lower, "max-q") ||
+		strings.Contains(lower, "maxq")
 }
 
 // MatchGPU matches a local GPU name against the NVIDIA product database
@@ -168,11 +169,15 @@ func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
 	return nil, fmt.Errorf("could not match GPU '%s' with official NVIDIA database", rawName)
 }
 
-// reStripGPU is compiled once at package init rather than on every call.
-var reStripGPU = regexp.MustCompile(`(?i)\b(nvidia|geforce|graphics|display|adapter)\b`)
+// reStripGPU and reStripMaxQ are compiled once at package init rather than on every call.
+var (
+	reStripGPU  = regexp.MustCompile(`(?i)\b(nvidia|geforce|graphics|display|adapter)\b`)
+	reStripMaxQ = regexp.MustCompile(`(?i)(?:\bwith\s+)?(?:\(\s*)?\bmax-?q\b(?:\s+design)?(?:\s*\))?`)
+)
 
 func normalizeGPUName(name string) string {
-	name = reStripGPU.ReplaceAllString(name, "")
+	name = reStripGPU.ReplaceAllString(name, " ")
+	name = reStripMaxQ.ReplaceAllString(name, " ")
 	return strings.Join(strings.Fields(strings.ToLower(name)), " ")
 }
 

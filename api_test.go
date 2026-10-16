@@ -112,3 +112,37 @@ func TestMatchGPULaptopVariants(t *testing.T) {
 		t.Fatalf("expected workstation laptop 1084, got %+v", gotWsLaptop)
 	}
 }
+
+func TestMatchGPUMaxQVariants(t *testing.T) {
+	products := []ProductMeta{
+		{ProductTypeID: 1, ProductSeriesID: 121, ProductFamilyID: 1001, OperatingSystemID: 135, ProductNameMeta: "GeForce RTX 20 Series | GeForce RTX 2070 | Windows 11"},
+		{ProductTypeID: 1, ProductSeriesID: 122, ProductFamilyID: 1002, OperatingSystemID: 135, ProductNameMeta: "GeForce RTX 20 Series (Notebooks) | GeForce RTX 2070 | Windows 11"},
+		{ProductTypeID: 1, ProductSeriesID: 125, ProductFamilyID: 1020, OperatingSystemID: 135, ProductNameMeta: "GeForce GTX 16 Series (Notebooks) | GeForce GTX 1660 Ti with Max-Q Design | Windows 11"},
+	}
+
+	cases := []struct {
+		input        string
+		wantFamilyID string
+	}{
+		{"RTX 2070 with Max-Q Design", "1002"},
+		{"NVIDIA GeForce RTX 2070 with Max-Q Design", "1002"},
+		{"RTX 2070 (Max-Q)", "1002"},
+		{"RTX 2070 Max-Q", "1002"},
+		{"RTX 2070 MaxQ", "1002"},
+		{"GeForce GTX 1660 Ti with Max-Q Design", "1020"},
+		{"GTX 1660 Ti Max-Q", "1020"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.input, func(t *testing.T) {
+			got, err := MatchGPU(tc.input, products)
+			if err != nil {
+				t.Fatalf("expected match for %q, got error: %v", tc.input, err)
+			}
+			if fmt.Sprint(got.ProductFamilyID) != tc.wantFamilyID {
+				t.Fatalf("for %q, expected family ID %s, got %+v", tc.input, tc.wantFamilyID, got)
+			}
+		})
+	}
+}
+

@@ -1664,7 +1664,11 @@ func applyStabilityWithElevation() ([]string, error) {
 
 	// Save original TDR values from parent process before elevating child,
 	// ensuring existing custom values are reliably preserved and recorded.
-	_, backupLog, _ := SaveTDRBackup()
+	// If saving the backup fails, abort before triggering UAC.
+	_, backupLog, err := SaveTDRBackup()
+	if err != nil {
+		return nil, fmt.Errorf("failed to save TDR backup (registry modification aborted): %w", err)
+	}
 
 	code, err := runElevatedSelf("--tdr-only")
 	if err != nil {

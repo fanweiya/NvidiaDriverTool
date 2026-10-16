@@ -2,9 +2,12 @@ package main
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -153,6 +156,9 @@ func TestStartOperationPreservesErrorState(t *testing.T) {
 }
 
 func TestTDRBackupPersistence(t *testing.T) {
+	tdrBackupDir = t.TempDir()
+	defer func() { tdrBackupDir = "" }()
+
 	backup, logMsg, err := SaveTDRBackup()
 	if err != nil {
 		t.Fatalf("SaveTDRBackup failed: %v", err)
@@ -174,6 +180,73 @@ func TestTDRBackupPersistence(t *testing.T) {
 	}
 }
 
+func TestTDRBackupPreservesInitialBaseline(t *testing.T) {
+	tdrBackupDir = t.TempDir()
+	defer func() { tdrBackupDir = "" }()
+
+	// Seed an initial baseline backup
+	initial := &TDRBackup{
+		HadDelay:   true,
+		OrigDelay:  2,
+		HadDdi:     true,
+		OrigDdi:    5,
+		BackupTime: time.Now().Add(-1 * time.Hour),
+	}
+	data, err := json.Marshal(initial)
+	if err != nil {
+		t.Fatalf("failed to marshal initial backup: %v", err)
+	}
+	if err := os.WriteFile(tdrBackupPath(), data, 0644); err != nil {
+		t.Fatalf("failed to write initial backup: %v", err)
+	}
+
+	// Secondary calls to SaveTDRBackup must retain the existing baseline
+	secondBackup, logMsg, err := SaveTDRBackup()
+	if err != nil {
+		t.Fatalf("SaveTDRBackup returned unexpected error: %v", err)
+	}
+	if secondBackup.OrigDelay != 2 || secondBackup.OrigDdi != 5 {
+		t.Fatalf("expected preserved initial delay 2/5, got %d/%d", secondBackup.OrigDelay, secondBackup.OrigDdi)
+	}
+	if !strings.Contains(logMsg, "Preserved initial TDR baseline") {
+		t.Fatalf("expected preserved log message, got: %s", logMsg)
+	}
+
+	// Ensure file content remains unmodified
+	loaded, err := LoadTDRBackup()
+	if err != nil {
+		t.Fatalf("LoadTDRBackup failed: %v", err)
+	}
+	if loaded.OrigDelay != 2 || loaded.OrigDdi != 5 {
+		t.Fatalf("file backup modified unexpectedly: got %+v", loaded)
+	}
+}
+
+func TestTDRBackupFailureAbortsModification(t *testing.T) {
+	tempDir := t.TempDir()
+	// Create a subdirectory with the exact backup file name so os.WriteFile fails
+	collisionDir := filepath.Join(tempDir, "tdr_backup.json")
+	if err := os.Mkdir(collisionDir, 0755); err != nil {
+		t.Fatalf("failed to create collision dir: %v", err)
+	}
+
+	tdrBackupDir = tempDir
+	defer func() { tdrBackupDir = "" }()
+
+	_, _, err := SaveTDRBackup()
+	if err == nil {
+		t.Fatal("expected SaveTDRBackup to fail when file path is blocked by a directory")
+	}
+
+	_, applyErr := ApplyStabilityTweaks()
+	if applyErr == nil {
+		t.Fatal("expected ApplyStabilityTweaks to fail safely when backup cannot be saved")
+	}
+	if !strings.Contains(applyErr.Error(), "failed to save TDR backup") {
+		t.Fatalf("unexpected error message: %v", applyErr)
+	}
+}
+
 func TestRunCLIReturnsErrorOnFailure(t *testing.T) {
 	// Querying a non-existent GPU model must return a non-nil error
 	err := runCLI(false, false, "NonexistentNvidiaDevice_XYZ_12345")
@@ -181,3 +254,4 @@ func TestRunCLIReturnsErrorOnFailure(t *testing.T) {
 		t.Fatal("expected runCLI to return error for invalid GPU, got nil")
 	}
 }
+

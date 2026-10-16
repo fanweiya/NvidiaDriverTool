@@ -39,7 +39,15 @@ type TDRBackup struct {
 	BackupTime time.Time `json:"backup_time"`
 }
 
+// tdrBackupDir allows overriding the backup folder during tests to avoid
+// touching the user's real %LOCALAPPDATA%\NvidiaDriverTool\tdr_backup.json.
+var tdrBackupDir string
+
 func tdrBackupPath() string {
+	if tdrBackupDir != "" {
+		_ = os.MkdirAll(tdrBackupDir, 0755)
+		return filepath.Join(tdrBackupDir, "tdr_backup.json")
+	}
 	if appData := os.Getenv("LOCALAPPDATA"); appData != "" {
 		dir := filepath.Join(appData, "NvidiaDriverTool")
 		_ = os.MkdirAll(dir, 0755)
@@ -48,9 +56,37 @@ func tdrBackupPath() string {
 	return filepath.Join(os.TempDir(), "nvidia_tdr_backup.json")
 }
 
+// formatBackupLog formats a human-readable log message describing the backed up TDR values.
+func formatBackupLog(b *TDRBackup, preserved bool) string {
+	prefix := "[BACKUP] Original TDR values"
+	if preserved {
+		prefix = "[BACKUP] Preserved initial TDR baseline"
+	}
+	if b.HadDelay || b.HadDdi {
+		dStr, ddiStr := "(default 2)", "(default 5)"
+		if b.HadDelay {
+			dStr = fmt.Sprintf("%d", b.OrigDelay)
+		}
+		if b.HadDdi {
+			ddiStr = fmt.Sprintf("%d", b.OrigDdi)
+		}
+		return fmt.Sprintf("%s: TdrDelay=%s (exists=%v), TdrDdiDelay=%s (exists=%v)", prefix, dStr, b.HadDelay, ddiStr, b.HadDdi)
+	}
+	if preserved {
+		return "[BACKUP] Preserved initial TDR baseline: Windows defaults (TdrDelay=2, TdrDdiDelay=5, neither existed in registry)"
+	}
+	return "[BACKUP] No existing TDR values found (Windows defaults: TdrDelay=2, TdrDdiDelay=5, neither existed in registry)"
+}
+
 // SaveTDRBackup reads the current TDR settings from registry, persists them to
-// disk, and returns the backup object and a formatted log string.
+// disk if no prior backup exists, and returns the baseline backup and log string.
+// If an initial backup is already present on disk, it is preserved without modification
+// so subsequent optimization runs do not overwrite the initial configuration.
 func SaveTDRBackup() (*TDRBackup, string, error) {
+	if existing, err := LoadTDRBackup(); err == nil && existing != nil {
+		return existing, formatBackupLog(existing, true), nil
+	}
+
 	const graphicsDriversKey = `SYSTEM\CurrentControlSet\Control\GraphicsDrivers`
 	origDelay, hadDelay := readRegistryDword(graphicsDriversKey, "TdrDelay")
 	origDdi, hadDdi := readRegistryDword(graphicsDriversKey, "TdrDdiDelay")
@@ -63,29 +99,16 @@ func SaveTDRBackup() (*TDRBackup, string, error) {
 		BackupTime: time.Now(),
 	}
 
-	var saveErr error
 	data, err := json.MarshalIndent(backup, "", "  ")
-	if err == nil {
-		saveErr = os.WriteFile(tdrBackupPath(), data, 0644)
-	} else {
-		saveErr = err
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to encode TDR backup: %w", err)
 	}
 
-	var logMsg string
-	if hadDelay || hadDdi {
-		dStr, ddiStr := "(default 2)", "(default 5)"
-		if hadDelay {
-			dStr = fmt.Sprintf("%d", origDelay)
-		}
-		if hadDdi {
-			ddiStr = fmt.Sprintf("%d", origDdi)
-		}
-		logMsg = fmt.Sprintf("[BACKUP] Original TDR values: TdrDelay=%s (exists=%v), TdrDdiDelay=%s (exists=%v)", dStr, hadDelay, ddiStr, hadDdi)
-	} else {
-		logMsg = "[BACKUP] No existing TDR values found (Windows defaults: TdrDelay=2, TdrDdiDelay=5, neither existed in registry)"
+	if err := os.WriteFile(tdrBackupPath(), data, 0644); err != nil {
+		return nil, "", fmt.Errorf("failed to write TDR backup file: %w", err)
 	}
 
-	return backup, logMsg, saveErr
+	return backup, formatBackupLog(backup, false), nil
 }
 
 // LoadTDRBackup loads the saved TDR backup from disk.
@@ -143,7 +166,11 @@ func ApplyStabilityTweaks() ([]string, error) {
 	const graphicsDriversKey = `SYSTEM\CurrentControlSet\Control\GraphicsDrivers`
 
 	// Read and persist original values before any changes (for rollback reference).
-	_, backupLog, _ := SaveTDRBackup()
+	// If saving the backup fails, abort modification immediately for safety.
+	_, backupLog, err := SaveTDRBackup()
+	if err != nil {
+		return nil, fmt.Errorf("failed to save TDR backup (registry modification aborted): %w", err)
+	}
 	if backupLog != "" {
 		logs = append(logs, backupLog)
 	}
