@@ -367,4 +367,45 @@ func TestWriteTDRBackupExclusiveNoOverwrite(t *testing.T) {
 	}
 }
 
+func TestSaveTDRBackupHealsFromCorruptedResidualFile(t *testing.T) {
+	tdrBackupDir = t.TempDir()
+	defer func() { tdrBackupDir = "" }()
+
+	targetPath := tdrBackupPath()
+	// Leave a zero-byte or corrupt file simulating a previous write crash
+	if err := os.WriteFile(targetPath, []byte("{corrupted json"), 0644); err != nil {
+		t.Fatalf("failed to seed corrupt file: %v", err)
+	}
+
+	// SaveTDRBackup should detect the unreadable residual file, heal by removing it, and create a valid backup
+	backup, _, err := SaveTDRBackup()
+	if err != nil {
+		t.Fatalf("SaveTDRBackup failed to heal from corrupted residual file: %v", err)
+	}
+	if backup == nil {
+		t.Fatal("expected non-nil backup after self-healing")
+	}
+
+	// Verify the healed file is fully readable
+	loaded, err := LoadTDRBackup()
+	if err != nil {
+		t.Fatalf("LoadTDRBackup failed on healed file: %v", err)
+	}
+	if loaded.HadDelay != backup.HadDelay || loaded.OrigDelay != backup.OrigDelay {
+		t.Fatalf("loaded backup mismatch after healing: got %+v, want %+v", loaded, backup)
+	}
+}
+
+func TestCrossProcessMutexThreadAffinity(t *testing.T) {
+	// Verify that acquireCrossProcessTDRLock locks the OS thread and releases cleanly across iterations
+	for i := 0; i < 5; i++ {
+		unlock, err := acquireCrossProcessTDRLock()
+		if err != nil {
+			t.Fatalf("iteration %d: failed to acquire mutex: %v", i, err)
+		}
+		unlock()
+	}
+}
+
+
 

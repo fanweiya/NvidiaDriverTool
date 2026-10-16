@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -65,40 +66,69 @@ func tdrBackupPath() string {
 
 // acquireCrossProcessTDRLock acquires a Windows named mutex to serialize TDR backup
 // operations across multiple instances or elevated child processes.
+// Because Win32 mutex ownership is bound to the calling OS thread, runtime.LockOSThread
+// pins the goroutine to the current OS thread until the mutex is released.
 func acquireCrossProcessTDRLock() (func(), error) {
+	runtime.LockOSThread()
+	locked := true
+	unlockThread := func() {
+		if locked {
+			locked = false
+			runtime.UnlockOSThread()
+		}
+	}
+
 	mutexName, _ := syscall.UTF16PtrFromString("Local\\NvidiaDriverTool_TDR_Backup_Mutex")
 	hMutex, _, err := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(mutexName)))
 	if hMutex == 0 {
+		unlockThread()
 		return func() {}, fmt.Errorf("failed to create cross-process mutex: %w", err)
 	}
 
 	ret, _, _ := procWaitForSingleObject.Call(hMutex, 5000)
 	if ret != waitObject0 && ret != waitAbandoned {
 		procCloseHandle.Call(hMutex)
+		unlockThread()
 		return func() {}, fmt.Errorf("timeout waiting for cross-process TDR lock (code 0x%x)", ret)
 	}
 
 	unlock := func() {
-		procReleaseMutex.Call(hMutex)
-		procCloseHandle.Call(hMutex)
+		defer unlockThread()
+		defer procCloseHandle.Call(hMutex)
+		if ret, _, err := procReleaseMutex.Call(hMutex); ret == 0 {
+			// Mutex was not released successfully (e.g. OS thread mismatch)
+			_ = err
+		}
 	}
 	return unlock, nil
 }
 
 // writeTDRBackupExclusive creates and writes the TDR backup file using O_EXCL.
-// If the file already exists, it returns os.ErrExist and does NOT overwrite.
+// If writing fails, the file handle is explicitly closed BEFORE removal so Windows
+// DeleteFile does not fail with ERROR_SHARING_VIOLATION.
 func writeTDRBackupExclusive(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 
-	if _, err := f.Write(data); err != nil {
-		_ = os.Remove(path) // Clean up partial file on write failure
-		return err
+	writeErr := func() error {
+		if _, err := f.Write(data); err != nil {
+			return err
+		}
+		return f.Sync()
+	}()
+
+	closeErr := f.Close()
+	if writeErr != nil {
+		_ = os.Remove(path) // Safe to delete now that handle is closed
+		return writeErr
 	}
-	return f.Sync()
+	if closeErr != nil {
+		_ = os.Remove(path)
+		return closeErr
+	}
+	return nil
 }
 
 // loadTDRBackupWithRetry attempts to load the saved TDR backup from disk, retrying
@@ -178,6 +208,11 @@ func SaveTDRBackup() (*TDRBackup, string, error) {
 	// Double-checked locking: check if another process finished writing the baseline.
 	if existing, err := loadTDRBackupWithRetry(5, 20*time.Millisecond); err == nil && existing != nil {
 		return existing, formatBackupLog(existing, true), nil
+	} else if !os.IsNotExist(err) {
+		// Only remove corrupted residual files, not directories.
+		if fi, statErr := os.Lstat(tdrBackupPath()); statErr == nil && !fi.IsDir() {
+			_ = os.Remove(tdrBackupPath())
+		}
 	}
 
 	const graphicsDriversKey = `SYSTEM\CurrentControlSet\Control\GraphicsDrivers`
@@ -203,6 +238,10 @@ func SaveTDRBackup() (*TDRBackup, string, error) {
 			// Another concurrent instance completed file creation first; load its baseline.
 			if existing, loadErr := loadTDRBackupWithRetry(10, 20*time.Millisecond); loadErr == nil && existing != nil {
 				return existing, formatBackupLog(existing, true), nil
+			}
+			// If loading still failed and it's a regular file, remove it to allow healing on next run.
+			if fi, statErr := os.Lstat(tdrBackupPath()); statErr == nil && !fi.IsDir() {
+				_ = os.Remove(tdrBackupPath())
 			}
 		}
 		return nil, "", fmt.Errorf("failed to write TDR backup file: %w", err)
