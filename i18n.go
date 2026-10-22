@@ -142,7 +142,6 @@ var zhStrings = map[string]string{
 	"info_auto_silent":      "[AUTO] 一键全自动部署: 将执行静默安装,全程无需人工干预...",
 
 	// Download fallback / rate-limit hints
-	"warn_retry_proxy": "[RETRY] 直连下载失败，正在通过 EdgeMirror 边缘代理重试...",
 	"warn_rate_limit":  "[HINT] 请查看上方具体错误。断点文件会保留，重试时可续传；检查网络、代理及磁盘空间。若返回 429，请等待后再试。",
 	"warn_manual_page": "[BACKUP] 备用渠道: 请前往 NVIDIA 官方驱动检索页手动下载:\r\n         https://www.nvidia.com/en-us/drivers/",
 	"warn_manual_tip":  "[TIP] 在官网手动检索并下载与上方【官网匹配型号】一致的驱动 (%s, 版本 v%s)，\r\n         下载到系统【下载】目录后，直接点击【④ 执行驱动安装】即可自动识别安装。",
@@ -282,7 +281,6 @@ var enStrings = map[string]string{
 	"info_uac_needed":       "[UAC] Installing a driver needs administrator rights. A Windows authorization prompt follows - click [Yes] to continue...",
 	"info_auto_silent":      "[AUTO] One-click deploy: will install silently with zero interaction...",
 
-	"warn_retry_proxy": "[RETRY] Direct download failed, retrying via EdgeMirror edge proxy...",
 	"warn_rate_limit":  "[HINT] Check the error above, network/proxy settings and disk space. Partial downloads are retained for resuming. Wait before retrying HTTP 429 responses.",
 	"warn_manual_page": "[BACKUP] Fallback: download manually from NVIDIA's official driver page:\r\n         https://www.nvidia.com/en-us/drivers/",
 	"warn_manual_tip":  "[TIP] On that page, search for the model shown above and download the matching driver (%s, v%s)\r\n         into your Downloads folder, then click [4. Install Driver] - it will be detected automatically.",

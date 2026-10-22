@@ -167,6 +167,14 @@ func officialDownloadSources(address string) []string {
 	return []string{address}
 }
 
+// sourceHost extracts the host component from an address URL.
+func sourceHost(address string) string {
+	if u, err := url.Parse(address); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return address
+}
+
 func downloadSources(client *http.Client, sources []string, dir string, progress ProgressCallback, log NetworkLog, sleep func(time.Duration), idle time.Duration, control *DownloadControl) (string, error) {
 	// Prefer the node that owns a resumable file from the previous run.
 	sources = append([]string(nil), sources...)
@@ -178,7 +186,12 @@ func downloadSources(client *http.Client, sources []string, dir string, progress
 		}
 	}
 	var failures []error
+	rateLimitedHosts := make(map[string]bool)
 	for _, source := range sources {
+		host := sourceHost(source)
+		if rateLimitedHosts[host] {
+			continue
+		}
 		for attempt := 0; attempt < networkAttempts; attempt++ {
 			if control != nil && control.Aborted() {
 				return "", fmt.Errorf("download aborted")
@@ -200,7 +213,9 @@ func downloadSources(client *http.Client, sources []string, dir string, progress
 			var status *httpFailure
 			if errors.As(err, &status) {
 				if status.wait > 30*time.Second || (attempt == networkAttempts-1 && (status.wait > 0 || status.status == 429)) {
-					return "", err
+					rateLimitedHosts[host] = true
+					failures = append(failures, fmt.Errorf("%s: %w", source, err))
+					break
 				}
 			}
 			delay, retry := retryDelay(err, attempt)

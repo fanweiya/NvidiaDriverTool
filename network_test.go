@@ -269,6 +269,34 @@ func TestLongRetryAfterDoesNotHammerService(t *testing.T) {
 	}
 }
 
+func TestLongRetryAfterFallbackToDifferentHost(t *testing.T) {
+	var limitedCalls atomic.Int32
+	limited := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limitedCalls.Add(1)
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(429)
+	}))
+	defer limited.Close()
+
+	working := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("MZdriver"))
+	}))
+	defer working.Close()
+
+	destDir := t.TempDir()
+	path, err := downloadSources(limited.Client(), []string{limited.URL + "/driver.exe", working.URL + "/driver.exe"}, destDir, nil, nil, func(time.Duration) { t.Fatal("must not sleep for long Retry-After") }, time.Second, NewDownloadControl())
+	if err != nil {
+		t.Fatalf("expected fallback to succeed, got: %v", err)
+	}
+	if limitedCalls.Load() != 1 {
+		t.Fatalf("expected 1 limited request, got: %d", limitedCalls.Load())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "MZdriver" {
+		t.Fatalf("unexpected downloaded content: %q, err: %v", data, err)
+	}
+}
+
 func TestLiveOfficialDownload(t *testing.T) {
 	dir := os.Getenv("NVIDIA_LIVE_DOWNLOAD_DIR")
 	if dir == "" {
