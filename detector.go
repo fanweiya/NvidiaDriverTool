@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -71,8 +73,29 @@ func newHiddenCommand(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+const detectorProbeTimeout = 5 * time.Second
+
+func runProbeCommand(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.WaitDelay = 250 * time.Millisecond
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil {
+		return "", err
+	}
+	return out.String(), nil
+}
+
 // Tier 1: Queries nvidia-smi checking both system PATH and standard absolute paths
 func queryNvidiaSmiMultiPath() (*LocalGPUInfo, error) {
+	// 所有候选路径共用这一层的时间预算，超时后继续后面的探测方式。
+	ctx, cancel := context.WithTimeout(context.Background(), detectorProbeTimeout)
+	defer cancel()
 	candidates := []string{
 		"nvidia-smi",
 		`C:\Windows\System32\nvidia-smi.exe`,
@@ -85,11 +108,12 @@ func queryNvidiaSmiMultiPath() (*LocalGPUInfo, error) {
 				continue
 			}
 		}
-		cmd := newHiddenCommand(exePath, "--query-gpu=name,driver_version", "--format=csv,noheader")
-		var out bytes.Buffer
-		cmd.Stdout = &out
-		if err := cmd.Run(); err == nil && out.Len() > 0 {
-			return parseNvidiaSmiOutput(out.String()), nil
+		out, err := runProbeCommand(ctx, exePath, "--query-gpu=name,driver_version", "--format=csv,noheader")
+		if err == nil && strings.TrimSpace(out) != "" {
+			return parseNvidiaSmiOutput(out), nil
+		}
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("nvidia-smi query timed out: %w", ctx.Err())
 		}
 	}
 	return nil, fmt.Errorf("nvidia-smi not available")
@@ -165,14 +189,17 @@ func queryDisplayClassRegistry() (*LocalGPUInfo, error) {
 // Tier 4: Query Win32_VideoController via PowerShell CIM
 func queryWindowsCIM() (*LocalGPUInfo, error) {
 	psScript := `Get-CimInstance Win32_VideoController | Where-Object { $_.Name -like '*NVIDIA*' -or $_.PNPDeviceID -like '*VEN_10DE*' } | Select-Object -Property Name, DriverVersion | ForEach-Object { "$($_.Name)|$($_.DriverVersion)" }`
-	cmd := newHiddenCommand("powershell", "-NoProfile", "-Command", psScript)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil || out.Len() == 0 {
-		return nil, fmt.Errorf("WMI query failed")
+	ctx, cancel := context.WithTimeout(context.Background(), detectorProbeTimeout)
+	defer cancel()
+	out, err := runProbeCommand(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", psScript)
+	if err != nil {
+		return nil, fmt.Errorf("WMI query failed: %w", err)
+	}
+	if strings.TrimSpace(out) == "" {
+		return nil, fmt.Errorf("WMI query returned no NVIDIA controller")
 	}
 
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) == 0 {
 		return nil, fmt.Errorf("no NVIDIA device found in WMI")
 	}
