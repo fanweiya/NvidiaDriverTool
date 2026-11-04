@@ -200,7 +200,7 @@ func initTheme() {
 func darkAppsTheme() bool {
 	const (
 		hkeyCurrentUser   = 0x80000001
-		appsUseLightTheme = `SoftwareMicrosoftWindowsCurrentVersionThemesPersonalize`
+		appsUseLightTheme = `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`
 	)
 	subKey, _ := syscall.UTF16PtrFromString(appsUseLightTheme)
 	var hKey uintptr
@@ -254,6 +254,10 @@ type GUIApp struct {
 	hFont              uintptr
 	hFontBold          uintptr
 	dpi                uint32
+	// tdrRestoreReady mirrors the last refreshTDRRestoreState result. It is only
+	// touched on the GUI thread, so relocalize can re-render the hint text in the
+	// new language without re-reading the backup file.
+	tdrRestoreReady    bool
 
 	mu             sync.Mutex
 	busy           atomic.Bool
@@ -462,6 +466,16 @@ func (app *GUIApp) setStatus(hwnd uintptr, text string) {
 func (app *GUIApp) setProgress(percent int) {
 	app.postTask(func() {
 		procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, uintptr(percent), 0)
+	})
+}
+
+// clearLog empties the log edit control. Called on the GUI thread via postTask.
+func (app *GUIApp) clearLog() {
+	if app.hwndLogEdit == 0 {
+		return
+	}
+	app.postTask(func() {
+		procSetWindowTextW.Call(app.hwndLogEdit, uintptr(unsafe.Pointer(toUTF16(""))))
 	})
 }
 
@@ -929,6 +943,12 @@ func (app *GUIApp) relocalize() {
 	app.setStatus(app.hwndBtnStab, T("btn_stab"))
 	app.setStatus(app.hwndBtnAuto, T("btn_auto"))
 	app.setStatus(app.hwndBtnLang, T("btn_lang"))
+	app.setStatus(app.hwndBtnTdrRestore, T("btn_tdr_restore"))
+	if app.tdrRestoreReady {
+		app.setStatus(app.hwndTdrState, T("tdr_restore_ready"))
+	} else {
+		app.setStatus(app.hwndTdrState, T("tdr_restore_none"))
+	}
 	if app.downloadPaused.Load() {
 		app.setStatus(app.hwndBtnPause, T("btn_resume"))
 	} else {
@@ -1235,7 +1255,7 @@ func StartGUI() {
 	)
 
 	winW := int(int64(800) * int64(initialDPI) / 96)
-	winH := int(int64(680) * int64(initialDPI) / 96)
+	winH := int(int64(700) * int64(initialDPI) / 96)
 	hwnd, _, _ := procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
@@ -1285,37 +1305,25 @@ func StartGUI() {
 	app.hwndLblMatchSize = app.createChildControl("STATIC", T("lbl_match_size"), wsVisible|wsChild, 30, 205, 110, 20, 0)
 	app.hwndMatchSize = app.createChildControl("STATIC", "---", wsVisible|wsChild, 145, 205, 590, 20, 0)
 
-	// Group 3: Deployment Options (taller to host the TDR restore row).
-	app.hwndGroupOpts = app.createChildControl("BUTTON", T("group_options"), wsVisible|wsChild|bsGroupBox, 15, 255, 750, 110, 0)
-	// Two checkboxes side by side on one row, split across the group width.
+	// Group 3: Deployment Options. Two checkboxes side by side on one row.
+	app.hwndGroupOpts = app.createChildControl("BUTTON", T("group_options"), wsVisible|wsChild|bsGroupBox, 15, 255, 750, 80, 0)
 	app.hwndChkClean = app.createChildControl("BUTTON", T("chk_clean"),
 		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 30, 295, 365, 20, idChkClean)
 	// Clean install defaults to unchecked: it removes old driver settings, so it
 	// must be a deliberate choice, and one-click deploy restates it in the
 	// preflight dialog before a silent install runs.
-
 	app.hwndChkTdr = app.createChildControl("BUTTON", T("chk_tdr"),
 		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 400, 295, 365, 20, idChkTdr)
 	// TDR checkbox defaults to unchecked: only enable for targeted TDR troubleshooting.
-	// TDR restore: the recovery path for the registry change above. The button is
-	// enabled only when a backup file exists (see refreshTDRRestoreState).
-	app.hwndBtnTdrRestore = app.createChildControl("BUTTON", T("btn_tdr_restore"),
-		wsVisible|wsChild|wsTabStop|bsPushButton, 30, 322, 210, 26, idBtnTdrRestore)
-	procEnableWindow.Call(app.hwndBtnTdrRestore, 0)
-	app.hwndTdrState = app.createChildControl("STATIC", T("tdr_restore_none"), wsVisible|wsChild, 250, 327, 430, 18, 0)
-	// The language button lives inside the options row so it never rides the
-	// group border; its size meets the same hit-target expectations as the rest.
-	app.hwndBtnLang = app.createChildControl("BUTTON", T("btn_lang"),
-		wsVisible|wsChild|wsTabStop|bsPushButton, 690, 322, 75, 26, idBtnLang)
 
 	// Step node row: four equal labels across the top of the progress area. The
 	// bar below spans the same width, so a node lights up exactly when the fill
 	// reaches it. nodeW*4 matches the bar so node boundaries line up.
 	const nodeW = 187
-	app.hwndStepDetect = app.createChildControl("STATIC", T("node_detect"), wsVisible|wsChild, 15, 372, nodeW, 18, 0)
-	app.hwndStepQuery = app.createChildControl("STATIC", T("node_query"), wsVisible|wsChild, 15+nodeW, 372, nodeW, 18, 0)
-	app.hwndStepDownload = app.createChildControl("STATIC", T("node_download"), wsVisible|wsChild, 15+nodeW*2, 372, nodeW, 18, 0)
-	app.hwndStepInstall = app.createChildControl("STATIC", T("node_install"), wsVisible|wsChild, 15+nodeW*3, 372, 750-nodeW*3, 18, 0)
+	app.hwndStepDetect = app.createChildControl("STATIC", T("node_detect"), wsVisible|wsChild, 15, 348, nodeW, 18, 0)
+	app.hwndStepQuery = app.createChildControl("STATIC", T("node_query"), wsVisible|wsChild, 15+nodeW, 348, nodeW, 18, 0)
+	app.hwndStepDownload = app.createChildControl("STATIC", T("node_download"), wsVisible|wsChild, 15+nodeW*2, 348, nodeW, 18, 0)
+	app.hwndStepInstall = app.createChildControl("STATIC", T("node_install"), wsVisible|wsChild, 15+nodeW*3, 348, 750-nodeW*3, 18, 0)
 	for i, key := range []string{"node_detect", "node_query", "node_download", "node_install"} {
 		app.setStepBase(i, T(key))
 	}
@@ -1323,21 +1331,21 @@ func StartGUI() {
 	// Progress Bar spans the full width, aligned with the nodes above.
 	// PBS_SMOOTH + an explicit 32-bit range and zero position: without the
 	// explicit reset the control can paint as full under visual themes.
-	app.hwndProgressBar = app.createChildControl("msctls_progress32", "", wsVisible|wsChild|pbsSmooth, 15, 394, 750, 22, 0)
+	app.hwndProgressBar = app.createChildControl("msctls_progress32", "", wsVisible|wsChild|pbsSmooth, 15, 370, 750, 22, 0)
 	procSendMessageW.Call(app.hwndProgressBar, pbmSetRange32, 0, 100)
 	procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, 0, 0)
-	app.hwndBtnPause = app.createChildControl("BUTTON", T("btn_pause"), wsChild|wsTabStop|bsPushButton, 631, 392, 134, 26, idBtnPause)
+	app.hwndBtnPause = app.createChildControl("BUTTON", T("btn_pause"), wsChild|wsTabStop|bsPushButton, 631, 368, 134, 26, idBtnPause)
 	app.showPauseButton(false, T("btn_pause")) // hidden until a download is in flight
 
 	// Log Box (RichEdit 2.0 for colored output, with EDIT fallback)
 	app.hwndLogEdit = app.createChildControl("RICHEDIT50W", "",
 		wsVisible|wsChild|wsBorder|esMultiline|esAutoVScroll|esReadOnly|wsVScroll,
-		15, 424, 750, 147, 0)
+		15, 400, 750, 155, 0)
 	if app.hwndLogEdit == 0 {
 		// Fallback to a plain EDIT control if RichEdit is unavailable
 		app.hwndLogEdit = app.createChildControl("EDIT", "",
 			wsVisible|wsChild|wsBorder|esMultiline|esAutoVScroll|esReadOnly|wsVScroll,
-			15, 424, 750, 147, 0)
+			15, 400, 750, 155, 0)
 	} else {
 		procSendMessageW.Call(app.hwndLogEdit, emSetBkgndColor, 0, uintptr(colLogBG))
 		procSendMessageW.Call(app.hwndLogEdit, emAutoURLDetect, 1, 0)          // enable URL detection
@@ -1348,7 +1356,7 @@ func StartGUI() {
 
 	// Control Buttons (6 across)
 	bw, gap := 118, 6
-	y := 586
+	y := 568
 	app.hwndBtnDetect = app.createChildControl("BUTTON", T("btn_detect"), wsVisible|wsChild|wsTabStop|bsPushButton, 15, y, bw, 42, idBtnDetect)
 	app.hwndBtnQuery = app.createChildControl("BUTTON", T("btn_query"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*1, y, bw, 42, idBtnQuery)
 	app.hwndBtnDown = app.createChildControl("BUTTON", T("btn_download"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*2, y, bw, 42, idBtnDownload)
@@ -1356,15 +1364,21 @@ func StartGUI() {
 	app.hwndBtnStab = app.createChildControl("BUTTON", T("btn_stab"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*4, y, bw, 42, idBtnStab)
 	app.hwndBtnAuto = app.createChildControl("BUTTON", T("btn_auto"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*5, y, 765-(15+(bw+gap)*5)+15, 42, idBtnAuto)
 
+	// Utility row: TDR restore + language toggle, kept together below the main
+	// actions. The restore control is a recovery path, not a deployment option,
+	// so it reads as a secondary action and never clutters the options group.
+	const uy = 620
+	app.hwndBtnTdrRestore = app.createChildControl("BUTTON", T("btn_tdr_restore"),
+		wsVisible|wsChild|wsTabStop|bsPushButton, 15, uy, 190, 30, idBtnTdrRestore)
+	procEnableWindow.Call(app.hwndBtnTdrRestore, 0) // enabled only when a backup exists
+	app.hwndTdrState = app.createChildControl("STATIC", T("tdr_restore_none"), wsVisible|wsChild, 215, uy+6, 455, 20, 0)
+	app.hwndBtnLang = app.createChildControl("BUTTON", T("btn_lang"),
+		wsVisible|wsChild|wsTabStop|bsPushButton, 690, uy, 75, 30, idBtnLang)
+
 	procShowWindow.Call(hwnd, 5) // SW_SHOW
 	procUpdateWindow.Call(hwnd)
 
-	app.appendLog(T("log_banner1"))
-	app.appendLog(T("log_title"))
-	app.appendLog(T("log_copyright"))
-	app.appendLog(T("log_support"))
-	app.appendLog(T("log_inst_log"))
-	app.appendLog(T("log_banner1"))
+	app.printLogBanner()
 
 	// Warm-up: detect silently so the UI shows hardware state immediately. The
 	// bar stays untouched - this is not a user-started pipeline step.
@@ -1372,7 +1386,6 @@ func StartGUI() {
 		app.suppressProgress.Store(true)
 		defer app.suppressProgress.Store(false)
 		app.handleDetectQuiet()
-		app.refreshTDRRestoreState()
 		app.refreshTDRRestoreState()
 	})
 
@@ -1405,9 +1418,44 @@ func StartGUI() {
 	}
 }
 
-// toggleLanguage switches between Chinese and English, persists the choice, and
-// refreshes UI text. The log is NOT cleared so past diagnostics stay in view,
-// and only a one-line marker notes the switch.
+// printLogBanner writes the tool header block in the current language.
+func (app *GUIApp) printLogBanner() {
+	app.appendLog(T("log_banner1"))
+	app.appendLog(T("log_title"))
+	app.appendLog(T("log_copyright"))
+	app.appendLog(T("log_support"))
+	app.appendLog(T("log_inst_log"))
+	app.appendLog(T("log_banner1"))
+}
+
+// printCurrentStatus re-renders the meaningful run state in the current
+// language, so a language switch does not leave the user with a log they cannot
+// read. Historical per-run diagnostics are not translatable and are dropped.
+func (app *GUIApp) printCurrentStatus() {
+	if gpu := app.detectedGPU; gpu != nil {
+		verText := gpu.DriverVersion
+		if verText == "" {
+			verText = "N/A"
+		}
+		if gpu.NeedsUpgrade {
+			app.appendLog(fmt.Sprintf(T("warn_low_ver"), verText, BaselineVersion))
+		} else {
+			app.appendLog(fmt.Sprintf(T("info_ver_ok"), verText))
+		}
+	}
+	if app.matchedMeta != nil {
+		app.appendLog(fmt.Sprintf(T("info_match_ok"), app.matchedMeta.ProductNameMeta))
+	}
+	if d := app.driverInfo; d != nil {
+		app.appendLog(fmt.Sprintf(T("info_driver_ok"), d.Version, d.Name))
+		app.appendLog(fmt.Sprintf(T("info_url"), d.DownloadURL))
+	}
+}
+
+// toggleLanguage switches between Chinese and English, persists the choice,
+// refreshes UI text, and re-renders the log in the new language so the whole
+// tool reads consistently. Run-history diagnostics cannot be re-translated, so
+// they are replaced by the current state summary.
 func (app *GUIApp) toggleLanguage() {
 	if app.busy.Load() {
 		return
@@ -1420,21 +1468,9 @@ func (app *GUIApp) toggleLanguage() {
 		SaveLangPref(LangZH)
 	}
 	app.relocalize()
-	// Keep the existing log; just note the switch so earlier entries remain in
-	// their original language and the diagnostic context is preserved.
-	app.appendLog(T("info_lang_switched"))
-	// Re-print the GPU verdict line in the new language if already detected.
-	if app.detectedGPU != nil {
-		verText := app.detectedGPU.DriverVersion
-		if verText == "" {
-			verText = "N/A"
-		}
-		if app.detectedGPU.NeedsUpgrade {
-			app.appendLog(fmt.Sprintf(T("warn_low_ver"), verText, BaselineVersion))
-		} else {
-			app.appendLog(fmt.Sprintf(T("info_ver_ok"), verText))
-		}
-	}
+	app.clearLog()
+	app.printLogBanner()
+	app.printCurrentStatus()
 }
 func (app *GUIApp) handleDetect() {
 	app.setControlsEnabled(false)
@@ -1917,6 +1953,7 @@ func (app *GUIApp) refreshTDRRestoreState() {
 		ready = true
 	}
 	app.postTask(func() {
+		app.tdrRestoreReady = ready
 		var flag uintptr
 		if ready {
 			flag = 1
