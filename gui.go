@@ -40,8 +40,13 @@ var (
 	procGetSysColorBrush     = user32.NewProc("GetSysColorBrush")
 	procInvalidateRect       = user32.NewProc("InvalidateRect")
 	procMessageBoxW          = user32.NewProc("MessageBoxW")
+	procGetScrollInfo        = user32.NewProc("GetScrollInfo")
 	procFlashWindowEx        = user32.NewProc("FlashWindowEx")
 	getAsyncKeyState         = user32.NewProc("GetAsyncKeyState")
+	procSetProcessDpiCtx     = user32.NewProc("SetProcessDpiAwarenessContext")
+	procSetProcessDPIAware   = user32.NewProc("SetProcessDPIAware")
+	procGetDpiForWindow      = user32.NewProc("GetDpiForWindow")
+	procGetDpiForSystem      = user32.NewProc("GetDpiForSystem")
 	procGetModuleHandleW     = kernel32.NewProc("GetModuleHandleW")
 	procExitProcess          = kernel32.NewProc("ExitProcess")
 	procInitCommonControlsEx = comctl.NewProc("InitCommonControlsEx")
@@ -100,6 +105,15 @@ const (
 	emSetBkgndColor = 0x0443
 	sbBottom        = 7
 
+	// Scroll state queries for the log view: GetScrollInfo(SB_VERT) for the
+	// at-bottom test, EM_GET/SETSCROLLPOS for pixel positions (RichEdit only).
+	sbVert        = 1
+	sifRange      = 0x0001
+	sifPage       = 0x0002
+	sifPos        = 0x0004
+	emGetScrollPos = 0x04DD // WM_USER + 221
+	emSetScrollPos = 0x04DE // WM_USER + 222
+
 	// RichEdit messages
 	emSetCharFormat = 0x0444
 	scfSelection    = 0x0001
@@ -120,13 +134,6 @@ const (
 	flashwAll       = 0x03 // FLASHW_CAPTION | FLASHW_TRAY
 	flashwTimernoFG = 0x0C // flash until foreground, then stop
 
-	// Log colors (BGR)
-	colInfo  = 0x00333333 // dark charcoal
-	colOK    = 0x00007800 // green
-	colWarn  = 0x00008BD8 // orange
-	colError = 0x000000C8 // red
-	colURL   = 0x00B25A00 // blue
-
 	// Control IDs
 	idBtnDetect   = 1001
 	idBtnQuery    = 1002
@@ -138,7 +145,76 @@ const (
 	idBtnStab     = 1008
 	idBtnLang     = 1009
 	idBtnPause    = 1010
+	idBtnTdrRestore = 1011
 )
+
+// Color tokens (COLORREF 0x00BBGGRR). Every UI color is defined here once, and
+// the three former literal sites (log text, pipeline nodes, static labels) all
+// reference these names. initTheme chooses the variant set at startup.
+var (
+	// Log text colors, evaluated against the log background.
+	colInfo, colOK, colWarn, colError, colURL uint32
+	// Log background color.
+	colLogBG uint32
+	// Pipeline node colors, evaluated against COLOR_BTNFACE.
+	colStepPending, colStepActive, colStepDone uint32
+	// Static label colors, evaluated against COLOR_BTNFACE.
+	colVerdictOK, colVerdictBad, colPendingGrey uint32
+	colAccent, colInk, colModel                 uint32
+)
+
+func init() { initTheme() }
+
+// initTheme assigns the color variant set. The log panel owns its own
+// background, so it follows the system light/dark setting with a matching text
+// set. Labels and nodes sit on COLOR_BTNFACE, which stays light for this
+// process regardless of the system theme, so those tokens keep one value set.
+func initTheme() {
+	if darkAppsTheme() {
+		colInfo = 0x00CCCCCC
+		colOK = 0x006FBF3F
+		colWarn = 0x002F97E0
+		colError = 0x006D6DF2
+		colURL = 0x00FFA95C
+		colLogBG = 0x001E1E1E
+	} else {
+		colInfo = 0x00333333 // charcoal
+		colOK = 0x00007800   // green
+		colWarn = 0x0000629A // dark amber #9A6200, about 5:1 on white
+		colError = 0x000000C8
+		colURL = 0x00B25A00
+		colLogBG = 0x00FFFFFF
+	}
+	colStepPending = 0x00696969  // #696969, >= 4.5:1 on BTNFACE
+	colStepActive = 0x001F7A00   // #007A1F, >= 4.5:1 on BTNFACE
+	colStepDone = 0x00335C00     // #005C33, separated from active by glyph + luminance
+	colVerdictOK = 0x001F7A00    // #007A1F
+	colVerdictBad = 0x001010C4   // #C41010, >= 4.5:1 on BTNFACE
+	colPendingGrey = 0x00696969  // #696969
+	colAccent = 0x00CC6600       // #0066CC
+	colInk = 0x002D1E14          // #141E2D
+	colModel = 0x005A780A        // #0A785A
+}
+
+// darkAppsTheme reports whether Windows apps are set to the dark theme.
+func darkAppsTheme() bool {
+	const (
+		hkeyCurrentUser   = 0x80000001
+		appsUseLightTheme = `SoftwareMicrosoftWindowsCurrentVersionThemesPersonalize`
+	)
+	subKey, _ := syscall.UTF16PtrFromString(appsUseLightTheme)
+	var hKey uintptr
+	ret, _, _ := procRegOpenKeyExW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(subKey)), 0, keyQueryValue, uintptr(unsafe.Pointer(&hKey)))
+	if ret != 0 {
+		return false
+	}
+	defer procRegCloseKey.Call(hKey)
+	nameW, _ := syscall.UTF16PtrFromString("AppsUseLightTheme")
+	var valType, valData uint32
+	valSize := uint32(4)
+	ret, _, _ = procRegQueryValueExW.Call(hKey, uintptr(unsafe.Pointer(nameW)), 0, uintptr(unsafe.Pointer(&valType)), uintptr(unsafe.Pointer(&valData)), uintptr(unsafe.Pointer(&valSize)))
+	return ret == 0 && valType == regDword && valData == 0
+}
 
 type GUIApp struct {
 	hwndMain           uintptr
@@ -164,6 +240,8 @@ type GUIApp struct {
 	hwndBtnAuto        uintptr
 	hwndBtnLang        uintptr
 	hwndBtnPause       uintptr
+	hwndBtnTdrRestore  uintptr
+	hwndTdrState       uintptr
 	hwndGroupLocal     uintptr
 	hwndGroupMatch     uintptr
 	hwndGroupOpts      uintptr
@@ -175,6 +253,7 @@ type GUIApp struct {
 	hwndLblMatchSize   uintptr
 	hFont              uintptr
 	hFontBold          uintptr
+	dpi                uint32
 
 	mu             sync.Mutex
 	busy           atomic.Bool
@@ -190,8 +269,11 @@ type GUIApp struct {
 	pauseButtonMutex sync.Mutex
 
 	// Which pipeline node is active/finished, read by the color handler.
+	// stepBase holds each node's label without its state glyph, so a state
+	// change can re-render the glyph without losing detail text.
 	stepStateMu sync.Mutex
-	stepStatus  [4]int // 0=pending 1=active 2=done
+	stepStatus  [4]int    // 0=pending 1=active 2=done
+	stepBase    [4]string
 
 	// suppressProgress keeps background warm-up (the auto-detect run at startup)
 	// from driving the progress bar, which would otherwise fill it instantly.
@@ -296,12 +378,56 @@ func indexOfStr(s, sub string) int {
 	return -1
 }
 
+// scrollInfo mirrors Win32 SCROLLINFO (partial: the fields we set).
+type scrollInfo struct {
+	CbSize    uint32
+	FMask     uint32
+	NMin      int32
+	NMax      int32
+	NPage     uint32
+	NPos      int32
+	NTrackPos int32
+}
+
+// scrollPos mirrors Win32 POINT, the payload of EM_GET/SETSCROLLPOS.
+type scrollPos struct {
+	X int32
+	Y int32
+}
+
+// logScrollState reports whether the log view is pinned to the bottom and the
+// current vertical scroll position. Called on the GUI thread only.
+func logScrollState(hwnd uintptr) (atBottom bool, y int32) {
+	var si scrollInfo
+	si.CbSize = uint32(unsafe.Sizeof(si))
+	si.FMask = sifPos | sifRange | sifPage
+	if ret, _, _ := procGetScrollInfo.Call(hwnd, sbVert, uintptr(unsafe.Pointer(&si))); ret != 0 {
+		maxPos := si.NMax - int32(si.NPage) + 1
+		if maxPos < 0 {
+			maxPos = 0
+		}
+		atBottom = si.NPos >= maxPos
+	}
+	var p scrollPos
+	if ret, _, _ := procSendMessageW.Call(hwnd, emGetScrollPos, 0, uintptr(unsafe.Pointer(&p))); ret != 0 {
+		y = p.Y
+	}
+	return atBottom, y
+}
+
 func (app *GUIApp) appendLog(msg string) {
 	fmt.Println(msg)
 	if app.hwndLogEdit == 0 {
 		return
 	}
 	app.postTask(func() {
+		// Read the view state before touching the control: moving the caret to
+		// the end can scroll the view on its own.
+		atBottom, scrollY := logScrollState(app.hwndLogEdit)
+		// Errors and warnings always pull the view to the bottom so they are
+		// never missed; every other line follows only when the user is already
+		// reading the tail, so scrolling up to review stays put.
+		forced := containsAny(msg, "[ERROR]", "[WARN]", "[HINT]")
 		text := msg + "\r\n"
 		// select end and apply color via CHARFORMAT2W
 		procSendMessageW.Call(app.hwndLogEdit, emSetSel, ^uintptr(0), ^uintptr(0))
@@ -315,12 +441,13 @@ func (app *GUIApp) appendLog(msg string) {
 		procSendMessageW.Call(app.hwndLogEdit, emSetCharFormat, scfSelection, uintptr(unsafe.Pointer(&cf)))
 		textPtr := toUTF16(text)
 		procSendMessageW.Call(app.hwndLogEdit, emReplaceSel, 0, uintptr(unsafe.Pointer(textPtr)))
-		// Force-scroll to bottom on errors/warnings so the user always sees them,
-		// even if they scrolled up to review earlier output.
-		if containsAny(msg, "[ERROR]", "[WARN]", "[HINT]") {
-			procSendMessageW.Call(app.hwndLogEdit, wmVScroll, 7, 0) // SB_BOTTOM=7
+		if forced || atBottom {
+			procSendMessageW.Call(app.hwndLogEdit, wmVScroll, sbBottom, 0) // SB_BOTTOM
 		} else {
-			procSendMessageW.Call(app.hwndLogEdit, wmVScroll, sbBottom, 0)
+			// The user scrolled up to review earlier output: put the view back.
+			var p scrollPos
+			p.Y = scrollY
+			procSendMessageW.Call(app.hwndLogEdit, emSetScrollPos, 0, uintptr(unsafe.Pointer(&p)))
 		}
 	})
 }
@@ -438,21 +565,17 @@ func (app *GUIApp) setStepState(name string, state int) {
 	app.repaintStepLabels()
 }
 
-// stepColor returns the BGR text color for a pipeline node: pending grey,
-// active/done green so the user can see progress at a glance.
+// stepColor returns the text color for a pipeline node: pending grey, active
+// and done two distinct dark greens. State is also carried by a glyph prefix
+// (see stepGlyph), so color never has to be the only cue.
 func (app *GUIApp) stepColor(idx int) uint32 {
-	const (
-		colorPending = 0x00808080 // grey
-		colorActive  = 0x00289600 // green
-		colorDone    = 0x0064B400 // deeper green
-	)
 	switch app.stepStateOf(idx) {
 	case stepActive:
-		return colorActive
+		return colStepActive
 	case stepDone:
-		return colorDone
+		return colStepDone
 	}
-	return colorPending
+	return colStepPending
 }
 
 // stepStateOf reports the current state of a node index.
@@ -473,7 +596,10 @@ func (app *GUIApp) markAllStepsDone() {
 	}
 	app.stepStateMu.Unlock()
 	app.repaintStepLabels()
-	app.postTask(func() { procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, uintptr(100), 0) })
+	app.postTask(func() {
+		app.renderStepLabels()
+		procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, uintptr(100), 0)
+	})
 }
 
 // resetStepState clears all nodes back to pending and restores plain labels.
@@ -486,16 +612,55 @@ func (app *GUIApp) resetStepState() {
 	app.repaintStepLabels()
 	app.postTask(func() {
 		for i, key := range []string{"node_detect", "node_query", "node_download", "node_install"} {
-			app.setNodeText(i, T(key))
+			app.setStepBase(i, T(key))
 		}
 	})
 }
 
-// setNodeText writes detail text onto a node label. baseText restores the plain
-// label when detail is empty, e.g. on reset.
+// setNodeText writes detail text onto a node label.
 func (app *GUIApp) setNodeText(idx int, text string) {
 	if hwnd := app.nodeHwnd(idx); hwnd != 0 {
 		procSetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(toUTF16(text))))
+	}
+}
+
+// stepGlyph returns the state glyph prefixed to a pipeline node label. State is
+// carried by both glyph and color, so it stays readable for color-blind users
+// and under high-contrast or monochrome rendering.
+func stepGlyph(state int) string {
+	switch state {
+	case stepActive:
+		return "\u25b6 "
+	case stepDone:
+		return "\u2713 "
+	}
+	return ""
+}
+
+// setStepBase stores a node's base label (without glyph) and renders it with the
+// current state glyph. GUI thread only.
+func (app *GUIApp) setStepBase(idx int, base string) {
+	if idx < 0 || idx >= len(app.stepBase) {
+		return
+	}
+	app.stepStateMu.Lock()
+	app.stepBase[idx] = base
+	state := app.stepStatus[idx]
+	app.stepStateMu.Unlock()
+	app.setNodeText(idx, stepGlyph(state)+base)
+}
+
+// renderStepLabels rewrites every node label from its stored base plus the
+// current state glyph. GUI thread only.
+func (app *GUIApp) renderStepLabels() {
+	for i := range app.stepBase {
+		app.stepStateMu.Lock()
+		state := app.stepStatus[i]
+		base := app.stepBase[i]
+		app.stepStateMu.Unlock()
+		if base != "" {
+			app.setNodeText(i, stepGlyph(state)+base)
+		}
 	}
 }
 
@@ -514,9 +679,11 @@ func (app *GUIApp) nodeHwnd(idx int) uintptr {
 	return 0
 }
 
-// repaintStepLabels forces a repaint so wmCtlColorStatic re-reads node states.
+// repaintStepLabels re-renders node glyphs and forces a repaint so
+// wmCtlColorStatic re-reads node states.
 func (app *GUIApp) repaintStepLabels() {
 	app.postTask(func() {
+		app.renderStepLabels()
 		for _, hwnd := range []uintptr{app.hwndStepDetect, app.hwndStepQuery, app.hwndStepDownload, app.hwndStepInstall} {
 			if hwnd != 0 {
 				procInvalidateRect.Call(hwnd, 0, 1)
@@ -543,8 +710,11 @@ func (app *GUIApp) setStepProgress(step string, percent int, label string) {
 	}
 	// Update window title so the user sees progress from the taskbar.
 	switch step {
-	case "detect", "query", "download", "install":
+	case "detect", "query", "download":
 		app.setTitle(fmt.Sprintf("%d%%", percent))
+	case "install":
+		// No real progress exists in this phase; the install heartbeat writes an
+		// elapsed-time title instead of showing a synthetic percent.
 	case "done":
 		app.setTitle(T("title_done"))
 	}
@@ -552,7 +722,7 @@ func (app *GUIApp) setStepProgress(step string, percent int, label string) {
 		// The active node carries the detail text (percent / ETA) so no separate
 		// label is needed and the bar can span the full width.
 		if idx := stepIndex(step); idx >= 0 && label != "" {
-			app.setNodeText(idx, label)
+			app.setStepBase(idx, label)
 		}
 		var pos int
 		switch step {
@@ -770,20 +940,20 @@ func (app *GUIApp) relocalize() {
 	if app.detectedGPU == nil {
 		app.setStatus(app.hwndGpuName, T("st_detecting"))
 		app.setStatus(app.hwndGpuDriver, T("st_wait_detect"))
-		app.setStatus(app.hwndGpuStatus, T("st_baseline"))
+		app.setStatus(app.hwndGpuStatus, fmt.Sprintf(T("st_baseline"), BaselineVersion))
 	} else {
 		// Re-render the baseline verdict line in the new language
 		if app.detectedGPU.NeedsUpgrade {
-			app.setStatus(app.hwndGpuStatus, T("st_ver_low"))
+			app.setStatus(app.hwndGpuStatus, fmt.Sprintf(T("st_ver_low"), BaselineVersion))
 		} else {
-			app.setStatus(app.hwndGpuStatus, T("st_ver_ok"))
+			app.setStatus(app.hwndGpuStatus, fmt.Sprintf(T("st_ver_ok"), BaselineVersion))
 		}
 	}
 
-	// Step node labels (1. Detect / 2. Query / 3. Download / 4. Install).
-	// toggleLanguage only runs when !busy, so no step is actively animating.
+	// Step node labels. toggleLanguage only runs when !busy, so no step is
+	// actively animating.
 	for i, key := range []string{"node_detect", "node_query", "node_download", "node_install"} {
-		app.setNodeText(i, T(key))
+		app.setStepBase(i, T(key))
 	}
 
 	if app.matchedMeta == nil {
@@ -828,6 +998,8 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 				globalApp.toggleLanguage()
 			case idBtnPause:
 				globalApp.togglePauseDownload()
+			case idBtnTdrRestore:
+				globalApp.startOperation(globalApp.handleRestoreTDR)
 			}
 		}
 		return 0
@@ -874,26 +1046,26 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 				gpu := globalApp.localGPU()
 				if gpu != nil {
 					if !gpu.NeedsUpgrade {
-						procSetTextColor.Call(hdc, uintptr(0x00289600)) // green
+						procSetTextColor.Call(hdc, uintptr(colVerdictOK))
 					} else {
-						procSetTextColor.Call(hdc, uintptr(0x001414DC)) // red
+						procSetTextColor.Call(hdc, uintptr(colVerdictBad))
 					}
 				} else {
-					procSetTextColor.Call(hdc, uintptr(0x00646464))
+					procSetTextColor.Call(hdc, uintptr(colPendingGrey))
 				}
 				return brush
 			case globalApp.hwndGpuDriver:
 				gpu := globalApp.localGPU()
 				if gpu != nil {
 					if !gpu.NeedsUpgrade {
-						procSetTextColor.Call(hdc, uintptr(0x00289600))
+						procSetTextColor.Call(hdc, uintptr(colVerdictOK))
 					} else {
-						procSetTextColor.Call(hdc, uintptr(0x001414DC))
+						procSetTextColor.Call(hdc, uintptr(colVerdictBad))
 					}
 				}
 				return brush
 			case globalApp.hwndMatchVer:
-				procSetTextColor.Call(hdc, uintptr(0x00CC6600)) // tech blue
+				procSetTextColor.Call(hdc, uintptr(colAccent))
 				return brush
 			case globalApp.hwndStepDetect:
 				procSetTextColor.Call(hdc, uintptr(globalApp.stepColor(0)))
@@ -908,27 +1080,33 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 				procSetTextColor.Call(hdc, uintptr(globalApp.stepColor(3)))
 				return brush
 			case globalApp.hwndGpuName:
-				procSetTextColor.Call(hdc, uintptr(0x002D1E14)) // dark charcoal
+				procSetTextColor.Call(hdc, uintptr(colInk))
 				return brush
 			case globalApp.hwndMatchModel:
-				procSetTextColor.Call(hdc, uintptr(0x005A780A)) // emerald cyan
+				procSetTextColor.Call(hdc, uintptr(colModel))
 				return brush
 			}
 		}
 		return brush
 	case wmClose:
 		if globalApp != nil && globalApp.busy.Load() {
-			// Confirm close during an active operation to prevent data loss.
-			const mbYesNo = 0x04
-			const mbIconQuestion = 0x20
-			const idYes = 6
-			ret, _, _ := procMessageBoxW.Call(hwnd,
-				uintptr(unsafe.Pointer(toUTF16(T("popup_close_body")))),
-				uintptr(unsafe.Pointer(toUTF16(T("popup_close_title")))),
-				uintptr(mbYesNo|mbIconQuestion),
-			)
-			if ret != idYes {
-				return 0 // cancel close
+			// Confirm only when closing would actually cost something: an
+			// in-flight download (partial data is kept and resumable, so a mild
+			// heads-up) or an install (interrupting it can leave the driver
+			// half-installed). Detect and query lose nothing, so the window
+			// closes right away instead of nagging.
+			if key := globalApp.closeConfirmKey(); key != "" {
+				const mbYesNo = 0x04
+				const mbIconWarning = 0x30
+				const idYes = 6
+				ret, _, _ := procMessageBoxW.Call(hwnd,
+					uintptr(unsafe.Pointer(toUTF16(T(key)))),
+					uintptr(unsafe.Pointer(toUTF16(T("popup_close_title")))),
+					uintptr(mbYesNo|mbIconWarning),
+				)
+				if ret != idYes {
+					return 0 // cancel close
+				}
 			}
 			// User confirmed close: abort any in-flight download so the HTTP
 			// goroutine stops promptly and partial files remain resumable.
@@ -950,6 +1128,34 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	return r
 }
 
+
+// initDPIAwareness opts into PerMonitorV2 DPI awareness so high-DPI displays
+// render crisp native controls instead of bitmap scaling.
+func initDPIAwareness() uint32 {
+	// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
+	const dpiAwarenessPerMonitorV2 = ^uintptr(3) // -4
+	if procSetProcessDpiCtx != nil && procSetProcessDpiCtx.Find() == nil {
+		procSetProcessDpiCtx.Call(dpiAwarenessPerMonitorV2)
+	} else if procSetProcessDPIAware != nil && procSetProcessDPIAware.Find() == nil {
+		procSetProcessDPIAware.Call()
+	}
+	if procGetDpiForSystem != nil && procGetDpiForSystem.Find() == nil {
+		dpi, _, _ := procGetDpiForSystem.Call()
+		if dpi != 0 {
+			return uint32(dpi)
+		}
+	}
+	return 96
+}
+// scale converts a logical 96-DPI pixel measurement to physical pixels for
+// the current monitor DPI.
+func (app *GUIApp) scale(v int) int {
+	if app.dpi == 0 || app.dpi == 96 {
+		return v
+	}
+	return int(int64(v) * int64(app.dpi) / 96)
+}
+
 func (app *GUIApp) createChildControl(class, text string, style uint32, x, y, w, h int, id int) uintptr {
 	hInstance, _, _ := procGetModuleHandleW.Call(0)
 	hwnd, _, _ := procCreateWindowExW.Call(
@@ -957,7 +1163,7 @@ func (app *GUIApp) createChildControl(class, text string, style uint32, x, y, w,
 		uintptr(unsafe.Pointer(toUTF16(class))),
 		uintptr(unsafe.Pointer(toUTF16(text))),
 		uintptr(style),
-		uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+		uintptr(app.scale(x)), uintptr(app.scale(y)), uintptr(app.scale(w)), uintptr(app.scale(h)),
 		app.hwndMain,
 		uintptr(id),
 		hInstance,
@@ -972,6 +1178,8 @@ func (app *GUIApp) createChildControl(class, text string, style uint32, x, y, w,
 // StartGUI initializes and runs the native Windows GUI event loop
 func StartGUI() {
 	runtime.LockOSThread()
+
+	initialDPI := initDPIAwareness()
 
 	// Load RichEdit library so the RICHEDIT50W class is registered
 	if err := msftedit.Load(); err != nil {
@@ -1016,23 +1224,33 @@ func StartGUI() {
 
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
+	fontH := int(int64(16) * int64(initialDPI) / 96)
 	hFont, _, _ := procCreateFontW.Call(
-		uintptr(16), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0,
+		uintptr(fontH), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0,
 		uintptr(unsafe.Pointer(toUTF16("Microsoft YaHei"))),
 	)
 	hFontBold, _, _ := procCreateFontW.Call(
-		uintptr(16), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 0, 0,
+		uintptr(fontH), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 0, 0,
 		uintptr(unsafe.Pointer(toUTF16("Microsoft YaHei"))),
 	)
 
+	winW := int(int64(800) * int64(initialDPI) / 96)
+	winH := int(int64(680) * int64(initialDPI) / 96)
 	hwnd, _, _ := procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(windowTitle)),
 		wsOverlappedWindow&^0x00040000&^0x00010000, // no resize/maximize
-		100, 100, 800, 680,
+		100, 100, uintptr(winW), uintptr(winH),
 		0, 0, hInstance, 0,
 	)
+
+	realDPI := initialDPI
+	if procGetDpiForWindow != nil && procGetDpiForWindow.Find() == nil {
+		if d, _, _ := procGetDpiForWindow.Call(hwnd); d != 0 {
+			realDPI = uint32(d)
+		}
+	}
 
 	if hIcon != 0 {
 		procSendMessageW.Call(hwnd, wmSetIcon, iconBig, hIcon)
@@ -1043,6 +1261,7 @@ func StartGUI() {
 		hwndMain:  hwnd,
 		hFont:     hFont,
 		hFontBold: hFontBold,
+		dpi:       realDPI,
 	}
 	globalApp = app
 
@@ -1053,7 +1272,7 @@ func StartGUI() {
 	app.hwndLblGpuDriver = app.createChildControl("STATIC", T("lbl_gpu_driver"), wsVisible|wsChild, 30, 60, 110, 20, 0)
 	app.hwndGpuDriver = app.createChildControl("STATIC", T("st_wait_detect"), wsVisible|wsChild, 145, 60, 590, 20, 0)
 	app.hwndLblGpuBaseline = app.createChildControl("STATIC", T("lbl_gpu_baseline"), wsVisible|wsChild, 30, 85, 110, 20, 0)
-	app.hwndGpuStatus = app.createChildControl("STATIC", T("st_baseline"), wsVisible|wsChild, 145, 85, 590, 20, 0)
+	app.hwndGpuStatus = app.createChildControl("STATIC", fmt.Sprintf(T("st_baseline"), BaselineVersion), wsVisible|wsChild, 145, 85, 590, 20, 0)
 	procSendMessageW.Call(app.hwndGpuStatus, wmSetFont, app.hFontBold, 1)
 
 	// Group 2: NVIDIA Official Match
@@ -1066,63 +1285,76 @@ func StartGUI() {
 	app.hwndLblMatchSize = app.createChildControl("STATIC", T("lbl_match_size"), wsVisible|wsChild, 30, 205, 110, 20, 0)
 	app.hwndMatchSize = app.createChildControl("STATIC", "---", wsVisible|wsChild, 145, 205, 590, 20, 0)
 
-	// Group 3: Deployment Options (taller to fit two checkbox rows)
-	app.hwndGroupOpts = app.createChildControl("BUTTON", T("group_options"), wsVisible|wsChild|bsGroupBox, 15, 255, 750, 80, 0)
+	// Group 3: Deployment Options (taller to host the TDR restore row).
+	app.hwndGroupOpts = app.createChildControl("BUTTON", T("group_options"), wsVisible|wsChild|bsGroupBox, 15, 255, 750, 110, 0)
 	// Two checkboxes side by side on one row, split across the group width.
 	app.hwndChkClean = app.createChildControl("BUTTON", T("chk_clean"),
 		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 30, 295, 365, 20, idChkClean)
-	procSendMessageW.Call(app.hwndChkClean, bmSetCheck, bstChecked, 0)
+	// Clean install defaults to unchecked: it removes old driver settings, so it
+	// must be a deliberate choice, and one-click deploy restates it in the
+	// preflight dialog before a silent install runs.
 
 	app.hwndChkTdr = app.createChildControl("BUTTON", T("chk_tdr"),
 		wsVisible|wsChild|wsTabStop|bsAutoCheckBox, 400, 295, 365, 20, idChkTdr)
 	// TDR checkbox defaults to unchecked: only enable for targeted TDR troubleshooting.
+	// TDR restore: the recovery path for the registry change above. The button is
+	// enabled only when a backup file exists (see refreshTDRRestoreState).
+	app.hwndBtnTdrRestore = app.createChildControl("BUTTON", T("btn_tdr_restore"),
+		wsVisible|wsChild|wsTabStop|bsPushButton, 30, 322, 210, 26, idBtnTdrRestore)
+	procEnableWindow.Call(app.hwndBtnTdrRestore, 0)
+	app.hwndTdrState = app.createChildControl("STATIC", T("tdr_restore_none"), wsVisible|wsChild, 250, 327, 430, 18, 0)
+	// The language button lives inside the options row so it never rides the
+	// group border; its size meets the same hit-target expectations as the rest.
+	app.hwndBtnLang = app.createChildControl("BUTTON", T("btn_lang"),
+		wsVisible|wsChild|wsTabStop|bsPushButton, 690, 322, 75, 26, idBtnLang)
 
 	// Step node row: four equal labels across the top of the progress area. The
 	// bar below spans the same width, so a node lights up exactly when the fill
 	// reaches it. nodeW*4 matches the bar so node boundaries line up.
 	const nodeW = 187
-	app.hwndStepDetect = app.createChildControl("STATIC", T("node_detect"), wsVisible|wsChild, 15, 338, nodeW, 18, 0)
-	app.hwndStepQuery = app.createChildControl("STATIC", T("node_query"), wsVisible|wsChild, 15+nodeW, 338, nodeW, 18, 0)
-	app.hwndStepDownload = app.createChildControl("STATIC", T("node_download"), wsVisible|wsChild, 15+nodeW*2, 338, nodeW, 18, 0)
-	app.hwndStepInstall = app.createChildControl("STATIC", T("node_install"), wsVisible|wsChild, 15+nodeW*3, 338, 750-nodeW*3, 18, 0)
+	app.hwndStepDetect = app.createChildControl("STATIC", T("node_detect"), wsVisible|wsChild, 15, 372, nodeW, 18, 0)
+	app.hwndStepQuery = app.createChildControl("STATIC", T("node_query"), wsVisible|wsChild, 15+nodeW, 372, nodeW, 18, 0)
+	app.hwndStepDownload = app.createChildControl("STATIC", T("node_download"), wsVisible|wsChild, 15+nodeW*2, 372, nodeW, 18, 0)
+	app.hwndStepInstall = app.createChildControl("STATIC", T("node_install"), wsVisible|wsChild, 15+nodeW*3, 372, 750-nodeW*3, 18, 0)
+	for i, key := range []string{"node_detect", "node_query", "node_download", "node_install"} {
+		app.setStepBase(i, T(key))
+	}
 
 	// Progress Bar spans the full width, aligned with the nodes above.
 	// PBS_SMOOTH + an explicit 32-bit range and zero position: without the
 	// explicit reset the control can paint as full under visual themes.
-	app.hwndProgressBar = app.createChildControl("msctls_progress32", "", wsVisible|wsChild|pbsSmooth, 15, 360, 750, 22, 0)
+	app.hwndProgressBar = app.createChildControl("msctls_progress32", "", wsVisible|wsChild|pbsSmooth, 15, 394, 750, 22, 0)
 	procSendMessageW.Call(app.hwndProgressBar, pbmSetRange32, 0, 100)
 	procSendMessageW.Call(app.hwndProgressBar, pbmSetPos, 0, 0)
-	app.hwndBtnPause = app.createChildControl("BUTTON", T("btn_pause"), wsChild|wsTabStop|bsPushButton, 631, 358, 134, 26, idBtnPause)
+	app.hwndBtnPause = app.createChildControl("BUTTON", T("btn_pause"), wsChild|wsTabStop|bsPushButton, 631, 392, 134, 26, idBtnPause)
 	app.showPauseButton(false, T("btn_pause")) // hidden until a download is in flight
 
 	// Log Box (RichEdit 2.0 for colored output, with EDIT fallback)
 	app.hwndLogEdit = app.createChildControl("RICHEDIT50W", "",
 		wsVisible|wsChild|wsBorder|esMultiline|esAutoVScroll|esReadOnly|wsVScroll,
-		15, 390, 750, 155, 0)
+		15, 424, 750, 147, 0)
 	if app.hwndLogEdit == 0 {
 		// Fallback to a plain EDIT control if RichEdit is unavailable
 		app.hwndLogEdit = app.createChildControl("EDIT", "",
 			wsVisible|wsChild|wsBorder|esMultiline|esAutoVScroll|esReadOnly|wsVScroll,
-			15, 390, 750, 155, 0)
+			15, 424, 750, 147, 0)
 	} else {
-		procSendMessageW.Call(app.hwndLogEdit, emSetBkgndColor, 0, 0x00FFFFFF) // white background
+		procSendMessageW.Call(app.hwndLogEdit, emSetBkgndColor, 0, uintptr(colLogBG))
 		procSendMessageW.Call(app.hwndLogEdit, emAutoURLDetect, 1, 0)          // enable URL detection
 		// ENM_LINK for URL clicks + ENM_KEYEVENTS so the parent gets WM_KEYDOWN via WM_NOTIFY
 		const enmKeyEvents = 0x00010000
 		procSendMessageW.Call(app.hwndLogEdit, emSetEventMask, 0, enmLink|enmKeyEvents)
 	}
 
-	// Control Buttons (6 across) + language toggle at top-right
+	// Control Buttons (6 across)
 	bw, gap := 118, 6
-	y := 560
+	y := 586
 	app.hwndBtnDetect = app.createChildControl("BUTTON", T("btn_detect"), wsVisible|wsChild|wsTabStop|bsPushButton, 15, y, bw, 42, idBtnDetect)
 	app.hwndBtnQuery = app.createChildControl("BUTTON", T("btn_query"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*1, y, bw, 42, idBtnQuery)
 	app.hwndBtnDown = app.createChildControl("BUTTON", T("btn_download"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*2, y, bw, 42, idBtnDownload)
 	app.hwndBtnInst = app.createChildControl("BUTTON", T("btn_install"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*3, y, bw, 42, idBtnInstall)
 	app.hwndBtnStab = app.createChildControl("BUTTON", T("btn_stab"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*4, y, bw, 42, idBtnStab)
 	app.hwndBtnAuto = app.createChildControl("BUTTON", T("btn_auto"), wsVisible|wsChild|wsTabStop|bsPushButton, 15+(bw+gap)*5, y, 765-(15+(bw+gap)*5)+15, 42, idBtnAuto)
-
-	app.hwndBtnLang = app.createChildControl("BUTTON", T("btn_lang"), wsVisible|wsChild|wsTabStop|bsPushButton, 690, 8, 75, 18, idBtnLang)
 
 	procShowWindow.Call(hwnd, 5) // SW_SHOW
 	procUpdateWindow.Call(hwnd)
@@ -1131,6 +1363,7 @@ func StartGUI() {
 	app.appendLog(T("log_title"))
 	app.appendLog(T("log_copyright"))
 	app.appendLog(T("log_support"))
+	app.appendLog(T("log_inst_log"))
 	app.appendLog(T("log_banner1"))
 
 	// Warm-up: detect silently so the UI shows hardware state immediately. The
@@ -1139,7 +1372,10 @@ func StartGUI() {
 		app.suppressProgress.Store(true)
 		defer app.suppressProgress.Store(false)
 		app.handleDetectQuiet()
+		app.refreshTDRRestoreState()
+		app.refreshTDRRestoreState()
 	})
+
 
 	// Message Loop
 	var msg struct {
@@ -1169,47 +1405,37 @@ func StartGUI() {
 	}
 }
 
-// toggleLanguage switches between Chinese and English and refreshes UI text
+// toggleLanguage switches between Chinese and English, persists the choice, and
+// refreshes UI text. The log is NOT cleared so past diagnostics stay in view,
+// and only a one-line marker notes the switch.
 func (app *GUIApp) toggleLanguage() {
 	if app.busy.Load() {
 		return
 	}
 	if currentLang.Load() == 0 { // 0 = LangZH
 		SetLang(LangEN)
+		SaveLangPref(LangEN)
 	} else {
 		SetLang(LangZH)
+		SaveLangPref(LangZH)
 	}
 	app.relocalize()
-	app.clearLog()
-	app.appendLog(T("log_banner1"))
-	app.appendLog(T("log_title"))
-	app.appendLog(T("log_copyright"))
-	app.appendLog(T("log_support"))
-	app.appendLog(T("log_banner1"))
-	// Re-print current GPU status line in the new language if already detected
+	// Keep the existing log; just note the switch so earlier entries remain in
+	// their original language and the diagnostic context is preserved.
+	app.appendLog(T("info_lang_switched"))
+	// Re-print the GPU verdict line in the new language if already detected.
 	if app.detectedGPU != nil {
 		verText := app.detectedGPU.DriverVersion
 		if verText == "" {
 			verText = "N/A"
 		}
 		if app.detectedGPU.NeedsUpgrade {
-			app.appendLog(fmt.Sprintf(T("warn_low_ver"), verText))
+			app.appendLog(fmt.Sprintf(T("warn_low_ver"), verText, BaselineVersion))
 		} else {
 			app.appendLog(fmt.Sprintf(T("info_ver_ok"), verText))
 		}
 	}
 }
-
-// clearLog empties the log edit control
-func (app *GUIApp) clearLog() {
-	if app.hwndLogEdit == 0 {
-		return
-	}
-	app.postTask(func() {
-		procSetWindowTextW.Call(app.hwndLogEdit, uintptr(unsafe.Pointer(toUTF16(""))))
-	})
-}
-
 func (app *GUIApp) handleDetect() {
 	app.setControlsEnabled(false)
 	defer app.setControlsEnabled(true)
@@ -1233,7 +1459,7 @@ func (app *GUIApp) detectInternal(pipeline bool) bool {
 	app.mu.Unlock()
 	app.clearDriverState()
 	app.setStatus(app.hwndGpuDriver, T("st_wait_detect"))
-	app.setStatus(app.hwndGpuStatus, T("st_baseline"))
+	app.setStatus(app.hwndGpuStatus, fmt.Sprintf(T("st_baseline"), BaselineVersion))
 	app.appendLog(T("log_step_detect"))
 	info, err := DetectLocalGPU()
 	if err != nil {
@@ -1257,10 +1483,10 @@ func (app *GUIApp) detectInternal(pipeline bool) bool {
 	app.setStatus(app.hwndGpuDriver, verText)
 
 	if info.NeedsUpgrade {
-		app.setStatus(app.hwndGpuStatus, T("st_ver_low"))
-		app.appendLog(fmt.Sprintf(T("warn_low_ver"), verText))
+		app.setStatus(app.hwndGpuStatus, fmt.Sprintf(T("st_ver_low"), BaselineVersion))
+		app.appendLog(fmt.Sprintf(T("warn_low_ver"), verText, BaselineVersion))
 	} else {
-		app.setStatus(app.hwndGpuStatus, T("st_ver_ok"))
+		app.setStatus(app.hwndGpuStatus, fmt.Sprintf(T("st_ver_ok"), BaselineVersion))
 		app.appendLog(fmt.Sprintf(T("info_ver_ok"), verText))
 	}
 	app.progress("detect", 100, T("node_detect"), pipeline)
@@ -1469,11 +1695,13 @@ func (app *GUIApp) installInternal(silent, pipeline bool) bool {
 		if silent {
 			app.appendLog(fmt.Sprintf(T("info_inst_waiting"), formatElapsed(elapsed)))
 		}
-		// No real progress exists during install, so show elapsed time rather
-		// than inventing a countdown.
-		label := fmt.Sprintf(T("node_detail"), T("node_install"), installProgressPercent(elapsed))
-		label += " · " + fmt.Sprintf(T("eta_installing"), formatDuration(elapsed))
-		app.progress("install", installProgressPercent(elapsed), label, pipeline)
+		// The installer exposes no real progress. Report only the elapsed time and
+		// the typical duration; never a number that reads as a percentage of the
+		// work done. The bar keeps creeping as a liveness animation, and no
+		// synthetic percent is shown as text anywhere.
+		app.progress("install", installProgressPercent(elapsed),
+			fmt.Sprintf(T("node_install_elapsed"), formatDuration(elapsed)), pipeline)
+		app.setTitle(fmt.Sprintf("%s · %s", T("node_install"), formatDuration(elapsed)))
 	}
 	result, err := ExecuteDriverInstaller(installerPath, InstallOptions{CleanInstall: isClean, Silent: silent}, onWait)
 	if err != nil {
@@ -1527,9 +1755,10 @@ func (app *GUIApp) reportInstallResult(result InstallResult, beforeVersion strin
 	return true
 }
 
-// installProgressPercent yields an asymptotic 0..90 creep for the install phase.
-// The installer reports no byte progress, so elapsed time drives it and 100% is
-// only reached once the run is confirmed finished.
+// installProgressPercent yields an asymptotic 0..90 creep that drives the
+// progress bar during the install phase. It is a liveness animation only: the
+// installer reports no byte progress, so this value is never displayed as a
+// percentage of the work. Text surfaces show elapsed time instead.
 func installProgressPercent(elapsed time.Duration) int {
 	const ceiling = 90
 	seconds := elapsed.Seconds()
@@ -1640,6 +1869,67 @@ func (app *GUIApp) handleStability() {
 	app.applyStability()
 }
 
+// handleRestoreTDR restores the original TDR registry values from the backup
+// the tool wrote when TDR was changed, then refreshes the restore button state.
+func (app *GUIApp) handleRestoreTDR() {
+	app.setControlsEnabled(false)
+	defer app.setControlsEnabled(true)
+	app.appendLog(T("info_tdr_restore_start"))
+	logs, err := restoreTDRWithElevation()
+	for _, l := range logs {
+		app.appendLog(l)
+	}
+	if err != nil {
+		app.appendLog(fmt.Sprintf(T("err_restore_fail"), err))
+		app.setErrorProgress()
+		return
+	}
+	app.appendLog(T("info_tdr_restore_ok"))
+	app.refreshTDRRestoreState()
+}
+
+// restoreTDRWithElevation restores the original TDR values, requesting UAC
+// consent through a one-shot elevated re-launch when not already admin, which
+// keeps the GUI alive the same way applyStabilityWithElevation does.
+func restoreTDRWithElevation() ([]string, error) {
+	if isElevated() {
+		return RestoreTDRBackup()
+	}
+	b, err := LoadTDRBackup()
+	if err != nil {
+		return nil, fmt.Errorf("no TDR backup available (%w)", err)
+	}
+	code, err := runElevatedSelf("--tdr-restore")
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("elevated restore helper exited with code %d (administrator consent declined?)", code)
+	}
+	return tdrRestoreLogs(b), nil
+}
+
+// refreshTDRRestoreState enables the TDR restore button only when a backup file
+// exists and updates the hint text. Safe to call from any goroutine.
+func (app *GUIApp) refreshTDRRestoreState() {
+	ready := false
+	if _, err := LoadTDRBackup(); err == nil {
+		ready = true
+	}
+	app.postTask(func() {
+		var flag uintptr
+		if ready {
+			flag = 1
+		}
+		procEnableWindow.Call(app.hwndBtnTdrRestore, flag)
+		if ready {
+			app.setStatus(app.hwndTdrState, T("tdr_restore_ready"))
+		} else {
+			app.setStatus(app.hwndTdrState, T("tdr_restore_none"))
+		}
+	})
+}
+
 func (app *GUIApp) applyStability() {
 	app.appendLog(T("info_tdr_apply"))
 	logs, err := applyStabilityWithElevation()
@@ -1652,6 +1942,7 @@ func (app *GUIApp) applyStability() {
 	} else {
 		app.appendLog(T("info_stab_done"))
 	}
+	app.refreshTDRRestoreState()
 }
 
 // applyStabilityWithElevation applies the registry tweaks, requesting UAC
@@ -1699,6 +1990,14 @@ func (app *GUIApp) handleAuto() {
 		app.resetStepState()
 		return
 	}
+	// One-click deploy reaches a silent install with no further interaction, so
+	// confirm the target version and the clean-install choice before any bytes
+	// move. Cancel is the default button.
+	if !app.confirmAutoDeploy() {
+		app.appendLog(T("info_auto_cancelled"))
+		app.resetStepState()
+		return
+	}
 	if !app.downloadInternal(true) {
 		app.resetStepState()
 		return
@@ -1707,6 +2006,55 @@ func (app *GUIApp) handleAuto() {
 	if !app.installInternal(true, true) {
 		app.resetStepState()
 	}
+}
+
+// confirmAutoDeploy shows the preflight summary for one-click deploy: the target
+// version, whether the run is a clean install, and the side effects the user
+// cannot see coming (TDR skipped in unattended mode, screen flicker, possible
+// reboot). It mirrors confirmBusyProcesses: OK/Cancel with Cancel as the default
+// button, so an accidental Enter never launches a silent install.
+func (app *GUIApp) confirmAutoDeploy() bool {
+	current := app.currentDriverVersion()
+	if current == "" {
+		current = "N/A"
+	}
+	target := app.matchedDriverVer()
+	if target == "" {
+		target = "?"
+	}
+	cleanState := T("txt_no")
+	if app.isChecked(app.hwndChkClean) {
+		cleanState = T("txt_yes")
+	}
+	message := fmt.Sprintf(T("popup_preflight_body"), current, target, cleanState)
+	result := make(chan bool, 1)
+	app.postTask(func() {
+		// MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2: default to cancelling.
+		choice, _, _ := procMessageBoxW.Call(app.hwndMain,
+			uintptr(unsafe.Pointer(toUTF16(message))),
+			uintptr(unsafe.Pointer(toUTF16(T("popup_preflight_title")))), 0x131)
+		result <- choice == 1 // IDOK
+	})
+	select {
+	case v := <-result:
+		return v
+	case <-time.After(5 * time.Minute):
+		return false // GUI thread likely gone; never deploy unattended
+	}
+}
+
+// closeConfirmKey returns the close-confirmation message key that matches the
+// operation in flight: the download copy while bytes are moving, the install
+// copy while the installer is running. It returns "" when closing costs nothing,
+// such as during detection or metadata queries.
+func (app *GUIApp) closeConfirmKey() string {
+	if ctrl := app.downloadControl.Load(); ctrl != nil {
+		return "popup_close_download"
+	}
+	if app.stepStateOf(3) == stepActive {
+		return "popup_close_install"
+	}
+	return ""
 }
 
 // confirmBusyProcesses asks before any installation-side changes, including TDR.

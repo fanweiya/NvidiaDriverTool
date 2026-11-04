@@ -282,20 +282,26 @@ func parseWindowsDriverVersion(rawVer string) string {
 	return rawVer
 }
 
-// checkCUDA129Compliance verifies if the driver meets the required >= 572.60 baseline
+// BaselineVersion is the minimum recommended driver version. It is defined
+// once here; every UI string and the compliance check inject it, so a version
+// bump touches a single line instead of eleven scattered literals.
+const BaselineVersion = "572.60"
+
+// checkCUDA129Compliance verifies if the driver meets the BaselineVersion requirement.
 func checkCUDA129Compliance(info *LocalGPUInfo) {
-	info.BaselineCUDA = ">= 572.60 (基线标准)"
+	info.BaselineCUDA = ">= " + BaselineVersion + " (基线标准)"
 	if info.DriverVersion == "" {
 		info.NeedsUpgrade = true
 		return
 	}
-
+	var baseMajor, baseMinor int
+	fmt.Sscanf(BaselineVersion, "%d.%d", &baseMajor, &baseMinor)
 	var major, minor int
 	if _, err := fmt.Sscanf(info.DriverVersion, "%d.%d", &major, &minor); err != nil {
 		info.NeedsUpgrade = true // unparseable version; conservatively recommend upgrade
 		return
 	}
-	if major < 572 || (major == 572 && minor < 60) {
+	if major < baseMajor || (major == baseMajor && minor < baseMinor) {
 		info.NeedsUpgrade = true
 	} else {
 		info.NeedsUpgrade = false

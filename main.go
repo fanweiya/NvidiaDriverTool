@@ -78,6 +78,7 @@ func main() {
 
 	cliMode := flag.Bool("cli", false, "Run in headless CLI mode")
 	tdrOnly := flag.Bool("tdr-only", false, "Apply TDR 15s registry tweaks and exit")
+	tdrRestore := flag.Bool("tdr-restore", false, "Restore original TDR registry values from backup and exit")
 	autoMode := flag.Bool("auto", false, "Fully automated detect, query, download, and install")
 	silentInstall := flag.Bool("silent", false, "Execute driver installer silently")
 	customGPU := flag.String("gpu", "", "Manually specify target GPU model (e.g. 'RTX 4000 Ada')")
@@ -85,8 +86,15 @@ func main() {
 	selfTest := flag.Bool("selftest", false, "Check GUI/rich-edit availability and exit")
 	flag.Parse()
 
+	if pref := LoadLangPref(); pref != "" {
+		SetLang(pref)
+	}
 	if *lang == "en" {
 		SetLang(LangEN)
+		SaveLangPref(LangEN)
+	} else if *lang == "zh" {
+		SetLang(LangZH)
+		SaveLangPref(LangZH)
 	}
 
 	if *selfTest {
@@ -106,6 +114,20 @@ func main() {
 		}
 		fmt.Println("Done.")
 		os.Exit(0) // ensure elevated child process terminates immediately
+	}
+
+	if *tdrRestore {
+		fmt.Println("Restoring original TDR registry values...")
+		logs, err := RestoreTDRBackup()
+		for _, l := range logs {
+			fmt.Println(l)
+		}
+		if err != nil {
+			fmt.Printf("Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Done.")
+		os.Exit(0)
 	}
 
 	if *cliMode || *autoMode || *customGPU != "" {
@@ -164,7 +186,7 @@ func runCLI(auto bool, silent bool, manualGPU string) error {
 		}
 		fmt.Printf("Detected GPU:    %s\n", gpu.Name)
 		fmt.Printf("Current Driver:  %s\n", gpu.DriverVersion)
-		fmt.Printf("Baseline Check: Needs upgrade = %v (Baseline >= 572.60)\n", gpu.NeedsUpgrade)
+		fmt.Printf("Baseline Check: Needs upgrade = %v (Baseline >= %s)\n", gpu.NeedsUpgrade, BaselineVersion)
 	}
 
 	// 2. Query

@@ -17,6 +17,7 @@ var (
 	procRegOpenKeyExW      = advapi32.NewProc("RegOpenKeyExW")
 	procRegSetValueExW     = advapi32.NewProc("RegSetValueExW")
 	procRegQueryValueExW   = advapi32.NewProc("RegQueryValueExW")
+	procRegDeleteValueW    = advapi32.NewProc("RegDeleteValueW")
 	procRegCloseKey        = advapi32.NewProc("RegCloseKey")
 
 	localTDRBackupMu sync.Mutex
@@ -30,7 +31,14 @@ const (
 	keyQueryValue    = 0x0001
 	regDword         = 4
 
+	// errorCodeFileNotFound means the value is already absent, which is the
+	// outcome a delete aims for.
+	errorCodeFileNotFound = 2
+
 	waitAbandoned = 0x00000080
+
+	// graphicsDriversKeyPath is the registry key holding TdrDelay/TdrDdiDelay.
+	graphicsDriversKeyPath = `SYSTEM\CurrentControlSet\Control\GraphicsDrivers`
 
 	// tdrDelaySec is the recommended TDR timeout. 15 seconds is enough to
 	// prevent most AI-inference / rendering false-positive timeouts while
@@ -224,7 +232,7 @@ func SaveTDRBackup() (*TDRBackup, string, error) {
 		}
 	}
 
-	const graphicsDriversKey = `SYSTEM\CurrentControlSet\Control\GraphicsDrivers`
+	graphicsDriversKey := graphicsDriversKeyPath
 	origDelay, hadDelay := readRegistryDword(graphicsDriversKey, "TdrDelay")
 	origDdi, hadDdi := readRegistryDword(graphicsDriversKey, "TdrDdiDelay")
 
@@ -303,7 +311,7 @@ func readRegistryDword(subKey, valueName string) (uint32, bool) {
 // revert if needed.
 func ApplyStabilityTweaks() ([]string, error) {
 	var logs []string
-	const graphicsDriversKey = `SYSTEM\CurrentControlSet\Control\GraphicsDrivers`
+	graphicsDriversKey := graphicsDriversKeyPath
 
 	// Read and persist original values before any changes (for rollback reference).
 	// If saving the backup fails, abort modification immediately for safety.
@@ -332,35 +340,15 @@ func ApplyStabilityTweaks() ([]string, error) {
 
 	delayVal := uint32(tdrDelaySec)
 
-	tdrName, _ := syscall.UTF16PtrFromString("TdrDelay")
-	ret, _, _ = procRegSetValueExW.Call(
-		hKey,
-		uintptr(unsafe.Pointer(tdrName)),
-		0,
-		regDword,
-		uintptr(unsafe.Pointer(&delayVal)),
-		4,
-	)
-	if ret == 0 {
-		logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDelay = %d seconds (prevents AI/rendering false-positive timeout)", tdrDelaySec))
-	} else {
-		return logs, fmt.Errorf("failed to set TdrDelay (code %d)", ret)
+	if err := writeRegistryDword(hKey, "TdrDelay", delayVal); err != nil {
+		return logs, err
 	}
+	logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDelay = %d seconds (prevents AI/rendering false-positive timeout)", tdrDelaySec))
 
-	tdrDdiName, _ := syscall.UTF16PtrFromString("TdrDdiDelay")
-	ret, _, _ = procRegSetValueExW.Call(
-		hKey,
-		uintptr(unsafe.Pointer(tdrDdiName)),
-		0,
-		regDword,
-		uintptr(unsafe.Pointer(&delayVal)),
-		4,
-	)
-	if ret == 0 {
-		logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDdiDelay = %d seconds", tdrDelaySec))
-	} else {
-		return logs, fmt.Errorf("failed to set TdrDdiDelay (code %d)", ret)
+	if err := writeRegistryDword(hKey, "TdrDdiDelay", delayVal); err != nil {
+		return logs, err
 	}
+	logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDdiDelay = %d seconds", tdrDelaySec))
 
 	// Enable NVIDIA driver persistence mode if nvidia-smi is available.
 	cmd := newHiddenCommand("nvidia-smi", "-pm", "1")
@@ -370,3 +358,104 @@ func ApplyStabilityTweaks() ([]string, error) {
 
 	return logs, nil
 }
+
+// openGraphicsDriversKey opens HKLM\SYSTEM\...\GraphicsDrivers for read+write.
+// The caller must close the returned handle with RegCloseKey.
+func openGraphicsDriversKey() (uintptr, error) {
+	subKey, _ := syscall.UTF16PtrFromString(graphicsDriversKeyPath)
+	var hKey uintptr
+	ret, _, _ := procRegOpenKeyExW.Call(
+		hkeyLocalMachine,
+		uintptr(unsafe.Pointer(subKey)),
+		0,
+		keySetValue|keyQueryValue,
+		uintptr(unsafe.Pointer(&hKey)),
+	)
+	if ret != 0 {
+		return 0, fmt.Errorf("failed to open registry key (code %d, please run as Administrator)", ret)
+	}
+	return hKey, nil
+}
+
+// writeRegistryDword writes a DWORD value into an already-open key.
+func writeRegistryDword(hKey uintptr, valueName string, value uint32) error {
+	nameW, _ := syscall.UTF16PtrFromString(valueName)
+	ret, _, _ := procRegSetValueExW.Call(
+		hKey,
+		uintptr(unsafe.Pointer(nameW)),
+		0,
+		regDword,
+		uintptr(unsafe.Pointer(&value)),
+		4,
+	)
+	if ret != 0 {
+		return fmt.Errorf("failed to set %s (code %d)", valueName, ret)
+	}
+	return nil
+}
+
+// deleteRegistryValue removes a value from an already-open key. A value that is
+// already absent is treated as success, because the restore goal is "absent".
+func deleteRegistryValue(hKey uintptr, valueName string) error {
+	nameW, _ := syscall.UTF16PtrFromString(valueName)
+	ret, _, _ := procRegDeleteValueW.Call(hKey, uintptr(unsafe.Pointer(nameW)))
+	if ret != 0 && ret != errorCodeFileNotFound {
+		return fmt.Errorf("failed to delete %s (code %d)", valueName, ret)
+	}
+	return nil
+}
+
+// tdrRestoreLogs describes which TDR values a restore wrote back.
+func tdrRestoreLogs(b *TDRBackup) []string {
+	var logs []string
+	if b.HadDelay {
+		logs = append(logs, fmt.Sprintf("[TDR RESTORE] TdrDelay = %d seconds (original value)", b.OrigDelay))
+	} else {
+		logs = append(logs, "[TDR RESTORE] TdrDelay deleted (did not exist before the tweak)")
+	}
+	if b.HadDdi {
+		logs = append(logs, fmt.Sprintf("[TDR RESTORE] TdrDdiDelay = %d seconds (original value)", b.OrigDdi))
+	} else {
+		logs = append(logs, "[TDR RESTORE] TdrDdiDelay deleted (did not exist before the tweak)")
+	}
+	return logs
+}
+
+// RestoreTDRBackup writes the backed-up original TDR values back to the registry:
+// values that existed before the tweak are restored to their original numbers,
+// values that did not exist are deleted. The backup file is removed after a
+// fully successful restore so the GUI restore button state matches the disk.
+func RestoreTDRBackup() ([]string, error) {
+	b, err := LoadTDRBackup()
+	if err != nil {
+		return nil, fmt.Errorf("no TDR backup available (%w)", err)
+	}
+
+	hKey, err := openGraphicsDriversKey()
+	if err != nil {
+		return nil, err
+	}
+	defer procRegCloseKey.Call(hKey)
+
+	logs := tdrRestoreLogs(b)
+	if b.HadDelay {
+		if err := writeRegistryDword(hKey, "TdrDelay", b.OrigDelay); err != nil {
+			return logs, err
+		}
+	} else if err := deleteRegistryValue(hKey, "TdrDelay"); err != nil {
+		return logs, err
+	}
+	if b.HadDdi {
+		if err := writeRegistryDword(hKey, "TdrDdiDelay", b.OrigDdi); err != nil {
+			return logs, err
+		}
+	} else if err := deleteRegistryValue(hKey, "TdrDdiDelay"); err != nil {
+		return logs, err
+	}
+
+	if err := os.Remove(tdrBackupPath()); err == nil {
+		logs = append(logs, "[TDR RESTORE] Backup file removed; registry values are back to their original state.")
+	}
+	return logs, nil
+}
+
