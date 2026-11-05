@@ -405,20 +405,28 @@ func deleteRegistryValue(hKey uintptr, valueName string) error {
 	return nil
 }
 
-// tdrRestoreLogs describes which TDR values a restore wrote back.
-func tdrRestoreLogs(b *TDRBackup) []string {
-	var logs []string
+// tdrDelayRestoreLog describes restoring TdrDelay from the backup.
+func tdrDelayRestoreLog(b *TDRBackup) string {
 	if b.HadDelay {
-		logs = append(logs, fmt.Sprintf("[TDR RESTORE] TdrDelay = %d seconds (original value)", b.OrigDelay))
-	} else {
-		logs = append(logs, "[TDR RESTORE] TdrDelay deleted (did not exist before the tweak)")
+		return fmt.Sprintf("[TDR RESTORE] TdrDelay = %d seconds (original value)", b.OrigDelay)
 	}
+	return "[TDR RESTORE] TdrDelay deleted (did not exist before the tweak)"
+}
+
+// tdrDdiRestoreLog describes restoring TdrDdiDelay from the backup.
+func tdrDdiRestoreLog(b *TDRBackup) string {
 	if b.HadDdi {
-		logs = append(logs, fmt.Sprintf("[TDR RESTORE] TdrDdiDelay = %d seconds (original value)", b.OrigDdi))
-	} else {
-		logs = append(logs, "[TDR RESTORE] TdrDdiDelay deleted (did not exist before the tweak)")
+		return fmt.Sprintf("[TDR RESTORE] TdrDdiDelay = %d seconds (original value)", b.OrigDdi)
 	}
-	return logs
+	return "[TDR RESTORE] TdrDdiDelay deleted (did not exist before the tweak)"
+}
+
+// tdrRestoreLogs describes which TDR values a completed restore wrote back.
+// Only use it once the restore has actually succeeded (the elevated-helper
+// path in gui.go); RestoreTDRBackup appends the per-value lines as each
+// write lands, so a failed write never produces a success line.
+func tdrRestoreLogs(b *TDRBackup) []string {
+	return []string{tdrDelayRestoreLog(b), tdrDdiRestoreLog(b)}
 }
 
 // RestoreTDRBackup writes the backed-up original TDR values back to the registry:
@@ -437,7 +445,10 @@ func RestoreTDRBackup() ([]string, error) {
 	}
 	defer procRegCloseKey.Call(hKey)
 
-	logs := tdrRestoreLogs(b)
+	// Append each value's log line only after its write/delete succeeds
+	// (same pattern as ApplyStabilityTweaks): a failed write must not
+	// leave a success line behind for an operation that never happened.
+	var logs []string
 	if b.HadDelay {
 		if err := writeRegistryDword(hKey, "TdrDelay", b.OrigDelay); err != nil {
 			return logs, err
@@ -445,6 +456,7 @@ func RestoreTDRBackup() ([]string, error) {
 	} else if err := deleteRegistryValue(hKey, "TdrDelay"); err != nil {
 		return logs, err
 	}
+	logs = append(logs, tdrDelayRestoreLog(b))
 	if b.HadDdi {
 		if err := writeRegistryDword(hKey, "TdrDdiDelay", b.OrigDdi); err != nil {
 			return logs, err
@@ -452,6 +464,7 @@ func RestoreTDRBackup() ([]string, error) {
 	} else if err := deleteRegistryValue(hKey, "TdrDdiDelay"); err != nil {
 		return logs, err
 	}
+	logs = append(logs, tdrDdiRestoreLog(b))
 
 	if err := os.Remove(tdrBackupPath()); err == nil {
 		logs = append(logs, "[TDR RESTORE] Backup file removed; registry values are back to their original state.")
