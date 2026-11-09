@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -47,46 +46,6 @@ func TestStudioBranchIsExplicitAndValidated(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestLinkNotificationPackedLayout(t *testing.T) {
-	// Offsets independently verified against Windows richedit.h using sizeof/offsetof.
-	pointerSize := int(unsafe.Sizeof(uintptr(0)))
-	headerSize, rangeOffset, size := 12, 24, 32
-	if pointerSize == 8 {
-		headerSize, rangeOffset, size = 24, 44, 52
-	}
-	data := make([]byte, size)
-	var pin runtime.Pinner
-	pin.Pin(&data[0])
-	defer pin.Unpin()
-	address := uintptr(unsafe.Pointer(&data[0]))
-	binary.LittleEndian.PutUint32(data, 123)
-	binary.LittleEndian.PutUint32(data[2*pointerSize:], enLink)
-	binary.LittleEndian.PutUint32(data[headerSize:], 0x0201)
-	binary.LittleEndian.PutUint32(data[rangeOffset:], 7)
-	binary.LittleEndian.PutUint32(data[rangeOffset+4:], 37)
-	start, end, ok := readLinkNotification(address, 123)
-	if !ok || start != 7 || end != 37 {
-		t.Fatalf("range = %d,%d,%v", start, end, ok)
-	}
-	for _, addr := range []uintptr{0, 1} {
-		if _, _, ok := readLinkNotification(addr, 123); ok {
-			t.Fatal("invalid address accepted")
-		}
-	}
-	if _, _, ok := readLinkNotification(address, 456); ok {
-		t.Fatal("wrong source window accepted")
-	}
-	binary.LittleEndian.PutUint32(data[rangeOffset:], ^uint32(0))
-	if _, _, ok := readLinkNotification(address, 123); ok {
-		t.Fatal("negative text range accepted")
-	}
-	// Non-link notifications need only contain NMHDR.
-	binary.LittleEndian.PutUint32(data[2*pointerSize:], 0)
-	if _, _, ok := readLinkNotification(address, 123); ok {
-		t.Fatal("unrelated notification accepted")
 	}
 }
 

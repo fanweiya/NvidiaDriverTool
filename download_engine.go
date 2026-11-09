@@ -32,10 +32,6 @@ type resumeInfo struct {
 	Total     int64
 }
 
-func DownloadDriver(address, targetDir string, progress ProgressCallback) (string, error) {
-	return DownloadDriverWithLog(address, targetDir, progress, nil)
-}
-
 // DownloadControl pauses, resumes, and aborts an in-flight download.
 // Progress and resume state are untouched by pause/resume, so a paused
 // download continues where it stopped.
@@ -237,12 +233,6 @@ func downloadSources(client *http.Client, sources []string, dir string, progress
 
 func DownloadFailures() int         { return int(atomic.LoadInt32(&consecutiveDownloadFailures)) }
 func ShouldSuggestManualPage() bool { return DownloadFailures() >= maxConsecutiveFailures }
-
-func downloadOnce(address, dir string, progress ProgressCallback) (string, error) {
-	client := newNvidiaClient(0)
-	defer client.CloseIdleConnections()
-	return downloadAttempt(client, address, dir, progress, nil, 45*time.Second, NewDownloadControl())
-}
 
 func loadResume(path, address string) (resumeInfo, int64) {
 	var state resumeInfo

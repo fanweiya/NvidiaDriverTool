@@ -31,9 +31,6 @@ var (
 	procGetDiskFreeSpaceExW = kernel32.NewProc("GetDiskFreeSpaceExW")
 )
 
-// RichEdit ENLINK 通知码，notifications.go 与回归测试使用。
-const enLink = 0x070B
-
 func toUTF16(s string) *uint16 {
 	ptr, _ := syscall.UTF16PtrFromString(s)
 	return ptr

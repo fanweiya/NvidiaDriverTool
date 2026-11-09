@@ -1094,18 +1094,6 @@ func (app *GUIApp) stepBaseOf(idx int) string {
 	return app.stepBase[idx]
 }
 
-func (app *GUIApp) setStepState(name string, state int) {
-	idx := stepIndex(name)
-	if idx < 0 {
-		return
-	}
-	app.postTask(func() { app.applyStepState(idx, state) })
-}
-
-func (app *GUIApp) setStepBase(idx int, base string) {
-	app.postTask(func() { app.applyStepBase(idx, base) })
-}
-
 // setStepProgress 把步骤名映射到进度条的分段，并更新节点文本与标题栏。
 func (app *GUIApp) setStepProgress(step string, percent int, label string) {
 	switch step {
