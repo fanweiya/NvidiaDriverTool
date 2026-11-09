@@ -7,18 +7,104 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
 const networkAttempts = 3
 
 func newNvidiaClient(timeout time.Duration) *http.Client {
+	s := loadSettings()
+	return newNvidiaClientWithProxy(timeout, proxyModeOf(s), s.Proxy)
+}
+
+// newNvidiaClientWithProxy 按给定代理配置创建客户端，用于设置里的连接测试。
+func newNvidiaClientWithProxy(timeout time.Duration, mode, manual string) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if u := proxyURLFor(mode, manual); u != nil {
+		transport.Proxy = http.ProxyURL(u)
+	} else {
+		transport.Proxy = nil
+	}
 	transport.DialContext = (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	transport.TLSHandshakeTimeout = 15 * time.Second
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	return &http.Client{Transport: transport, Timeout: timeout}
+}
+
+// parseProxyURL 解析代理地址，缺少协议时按 http 处理。
+func parseProxyURL(address string) (*url.URL, error) {
+	address = strings.TrimSpace(address)
+	if address == "" {
+		return nil, errors.New("empty proxy address")
+	}
+	if !strings.Contains(address, "://") {
+		address = "http://" + address
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return nil, err
+	}
+	switch u.Scheme {
+	case "http", "https", "socks5":
+	default:
+		return nil, errors.New("unsupported proxy scheme")
+	}
+	if u.Host == "" {
+		return nil, errors.New("proxy address has no host")
+	}
+	return u, nil
+}
+
+// systemProxyURL 读取 Windows 系统代理设置，未启用时返回 nil。
+func systemProxyURL() *url.URL {
+	const key = `SoftwareMicrosoftWindowsCurrentVersionInternet Settings`
+	enabled, ok := readHKCUDword(key, "ProxyEnable")
+	if !ok || enabled == 0 {
+		return nil
+	}
+	server := readHKCUString(key, "ProxyServer")
+	if server == "" {
+		return nil
+	}
+	if strings.Contains(server, "=") {
+		for _, part := range strings.Split(server, ";") {
+			kv := strings.SplitN(part, "=", 2)
+			if len(kv) != 2 {
+				continue
+			}
+			if kv[0] != "http" && kv[0] != "https" {
+				continue
+			}
+			if u, err := parseProxyURL(kv[1]); err == nil {
+				return u
+			}
+		}
+		return nil
+	}
+	u, err := parseProxyURL(server)
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
+// proxyURLFor 按模式与手动地址决定代理：手动地址、直连，或跟随系统代理。
+func proxyURLFor(mode, manual string) *url.URL {
+	switch mode {
+	case "direct":
+		return nil
+	case "manual":
+		u, err := parseProxyURL(manual)
+		if err != nil {
+			return nil
+		}
+		return u
+	default:
+		return systemProxyURL()
+	}
 }
 
 func setNvidiaHeaders(req *http.Request, accept string) {

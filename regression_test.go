@@ -464,7 +464,3 @@ func TestSaveTDRBackupAbortsWhenLockCannotBeAcquired(t *testing.T) {
 		t.Fatalf("existing backup was modified: got %+v", loaded)
 	}
 }
-
-
-
-

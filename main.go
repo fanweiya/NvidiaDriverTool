@@ -82,19 +82,15 @@ func main() {
 	autoMode := flag.Bool("auto", false, "Fully automated detect, query, download, and install")
 	silentInstall := flag.Bool("silent", false, "Execute driver installer silently")
 	customGPU := flag.String("gpu", "", "Manually specify target GPU model (e.g. 'RTX 4000 Ada')")
-	lang := flag.String("lang", "", "UI language: zh (default) or en")
+	lang := flag.String("lang", "", "UI language: zh or en (defaults to the Windows display language)")
 	selfTest := flag.Bool("selftest", false, "Check GUI/rich-edit availability and exit")
 	flag.Parse()
 
-	if pref := LoadLangPref(); pref != "" {
-		SetLang(pref)
-	}
-	if *lang == "en" {
-		SetLang(LangEN)
-		SaveLangPref(LangEN)
-	} else if *lang == "zh" {
-		SetLang(LangZH)
-		SaveLangPref(LangZH)
+	// 语言优先级：命令行指定 > 用户已保存的选择 > 系统界面语言。
+	chosen := resolveLang(*lang, LoadLangPref(), systemUILang())
+	SetLang(chosen)
+	if *lang == "en" || *lang == "zh" {
+		SaveLangPref(chosen)
 	}
 
 	if *selfTest {
@@ -147,14 +143,9 @@ func main() {
 	os.Exit(0)
 }
 
-// runSelfTest reports whether the RichEdit library loads and key features are wired.
+// runSelfTest reports the UI backend and key wired features.
 func runSelfTest() {
-	if err := msftedit.Load(); err != nil {
-		fmt.Printf("[SELFTEST] RichEdit (msftedit.dll): UNAVAILABLE - %v\n", err)
-		fmt.Println("[SELFTEST] Log box will fall back to plain EDIT (no colors).")
-	} else {
-		fmt.Println("[SELFTEST] RichEdit (msftedit.dll): OK (colored log enabled)")
-	}
+	fmt.Println("[SELFTEST] UI: mygo native (GPU-drawn, no webview, no cgo)")
 	procs := DetectGPUBusyProcesses()
 	fmt.Printf("[SELFTEST] GPU-busy process detection: %d running (%v)\n", len(procs), procs)
 	fmt.Printf("[SELFTEST] i18n keys: zh=%d en=%d\n", len(zhStrings), len(enStrings))

@@ -215,9 +215,9 @@ func TestFormatDuration(t *testing.T) {
 
 func TestEtaLabel(t *testing.T) {
 	cases := []struct {
-		name                     string
-		speed, curr, total       float64
-		wantEmpty                bool
+		name               string
+		speed, curr, total float64
+		wantEmpty          bool
 	}{
 		{"zero speed", 0, 50, 100, true},
 		{"already done", 10, 100, 100, true},

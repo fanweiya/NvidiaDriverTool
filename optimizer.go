@@ -13,12 +13,12 @@ import (
 )
 
 var (
-	advapi32              = syscall.NewLazyDLL("advapi32.dll")
-	procRegOpenKeyExW      = advapi32.NewProc("RegOpenKeyExW")
-	procRegSetValueExW     = advapi32.NewProc("RegSetValueExW")
-	procRegQueryValueExW   = advapi32.NewProc("RegQueryValueExW")
-	procRegDeleteValueW    = advapi32.NewProc("RegDeleteValueW")
-	procRegCloseKey        = advapi32.NewProc("RegCloseKey")
+	advapi32             = syscall.NewLazyDLL("advapi32.dll")
+	procRegOpenKeyExW    = advapi32.NewProc("RegOpenKeyExW")
+	procRegSetValueExW   = advapi32.NewProc("RegSetValueExW")
+	procRegQueryValueExW = advapi32.NewProc("RegQueryValueExW")
+	procRegDeleteValueW  = advapi32.NewProc("RegDeleteValueW")
+	procRegCloseKey      = advapi32.NewProc("RegCloseKey")
 
 	localTDRBackupMu sync.Mutex
 	procCreateMutexW = kernel32.NewProc("CreateMutexW")
@@ -205,23 +205,44 @@ func formatBackupLog(b *TDRBackup, preserved bool) string {
 	return "[BACKUP] No existing TDR values found (Windows defaults: TdrDelay=2, TdrDdiDelay=5, neither existed in registry)"
 }
 
-// SaveTDRBackup reads the current TDR settings from registry, persists them to
-// disk if no prior backup exists, and returns the baseline backup and log string.
-// It is protected by both an in-process mutex and a cross-process named mutex,
-// along with exclusive non-overwriting file creation to guarantee atomicity
-// even if two tool instances are launched concurrently for the first time.
-func SaveTDRBackup() (*TDRBackup, string, error) {
-	// Synchronize goroutines within the same process.
+// withTDRLock holds both the in-process mutex and the cross-process named
+// mutex for the whole fn, so a TDR change (backup read/write, registry writes,
+// backup deletion) is one atomic transaction across tool instances. Without
+// this, a restore running between an instance's backup and its registry writes
+// can delete the baseline while the tweaks are still being applied.
+func withTDRLock(fn func() error) error {
 	localTDRBackupMu.Lock()
 	defer localTDRBackupMu.Unlock()
-
-	// Synchronize multiple concurrent processes via Windows named mutex.
 	unlockProc, lockErr := acquireCrossProcessTDRLock()
 	if lockErr != nil {
-		return nil, "", fmt.Errorf("failed to acquire cross-process TDR lock: %w", lockErr)
+		return fmt.Errorf("failed to acquire cross-process TDR lock: %w", lockErr)
 	}
 	defer unlockProc()
+	return fn()
+}
 
+// SaveTDRBackup reads the current TDR settings from registry, persists them to
+// disk if no prior backup exists, and returns the baseline backup and log string.
+// It runs the whole operation under withTDRLock.
+func SaveTDRBackup() (*TDRBackup, string, error) {
+	var result *TDRBackup
+	var logMsg string
+	err := withTDRLock(func() error {
+		var e error
+		result, logMsg, e = saveTDRBackupLocked()
+		return e
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return result, logMsg, nil
+}
+
+// saveTDRBackupLocked is the body of SaveTDRBackup without locking. The caller
+// must hold withTDRLock so this shares one transaction with registry writes.
+// It uses exclusive non-overwriting file creation to guarantee atomicity even
+// if two tool instances are launched concurrently for the first time.
+func saveTDRBackupLocked() (*TDRBackup, string, error) {
 	// Double-checked locking: check if another process finished writing the baseline.
 	if existing, err := loadTDRBackupWithRetry(5, 20*time.Millisecond); err == nil && existing != nil {
 		return existing, formatBackupLog(existing, true), nil
@@ -307,50 +328,58 @@ func readRegistryDword(subKey, valueName string) (uint32, bool) {
 }
 
 // ApplyStabilityTweaks sets TdrDelay and TdrDdiDelay to a safe value and
-// enables NVIDIA Persistence Mode. It logs original values so the user can
-// revert if needed.
+// enables NVIDIA Persistence Mode. The backup read and the registry writes run
+// under one withTDRLock transaction, so a concurrent restore cannot delete the
+// rollback baseline in the middle of the modification.
 func ApplyStabilityTweaks() ([]string, error) {
 	var logs []string
-	graphicsDriversKey := graphicsDriversKeyPath
+	err := withTDRLock(func() error {
+		graphicsDriversKey := graphicsDriversKeyPath
 
-	// Read and persist original values before any changes (for rollback reference).
-	// If saving the backup fails, abort modification immediately for safety.
-	_, backupLog, err := SaveTDRBackup()
+		// Read and persist original values before any changes (for rollback reference).
+		// saveTDRBackupLocked is used because the transaction lock is already held.
+		_, backupLog, err := saveTDRBackupLocked()
+		if err != nil {
+			return fmt.Errorf("failed to save TDR backup (registry modification aborted): %w", err)
+		}
+		if backupLog != "" {
+			logs = append(logs, backupLog)
+		}
+
+		// Open key with read + write access so we can verify our writes.
+		subKey, _ := syscall.UTF16PtrFromString(graphicsDriversKey)
+		var hKey uintptr
+		ret, _, _ := procRegOpenKeyExW.Call(
+			hkeyLocalMachine,
+			uintptr(unsafe.Pointer(subKey)),
+			0,
+			keySetValue|keyQueryValue,
+			uintptr(unsafe.Pointer(&hKey)),
+		)
+		if ret != 0 {
+			return fmt.Errorf("failed to open registry key (code %d, please run as Administrator)", ret)
+		}
+		defer procRegCloseKey.Call(hKey)
+
+		delayVal := uint32(tdrDelaySec)
+
+		if err := writeRegistryDword(hKey, "TdrDelay", delayVal); err != nil {
+			return err
+		}
+		logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDelay = %d seconds (prevents AI/rendering false-positive timeout)", tdrDelaySec))
+
+		if err := writeRegistryDword(hKey, "TdrDdiDelay", delayVal); err != nil {
+			return err
+		}
+		logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDdiDelay = %d seconds", tdrDelaySec))
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to save TDR backup (registry modification aborted): %w", err)
-	}
-	if backupLog != "" {
-		logs = append(logs, backupLog)
-	}
-
-	// Open key with read + write access so we can verify our writes.
-	subKey, _ := syscall.UTF16PtrFromString(graphicsDriversKey)
-	var hKey uintptr
-	ret, _, _ := procRegOpenKeyExW.Call(
-		hkeyLocalMachine,
-		uintptr(unsafe.Pointer(subKey)),
-		0,
-		keySetValue|keyQueryValue,
-		uintptr(unsafe.Pointer(&hKey)),
-	)
-	if ret != 0 {
-		return logs, fmt.Errorf("failed to open registry key (code %d, please run as Administrator)", ret)
-	}
-	defer procRegCloseKey.Call(hKey)
-
-	delayVal := uint32(tdrDelaySec)
-
-	if err := writeRegistryDword(hKey, "TdrDelay", delayVal); err != nil {
 		return logs, err
 	}
-	logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDelay = %d seconds (prevents AI/rendering false-positive timeout)", tdrDelaySec))
 
-	if err := writeRegistryDword(hKey, "TdrDdiDelay", delayVal); err != nil {
-		return logs, err
-	}
-	logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDdiDelay = %d seconds", tdrDelaySec))
-
-	// Enable NVIDIA driver persistence mode if nvidia-smi is available.
+	// Persistence mode is unrelated to the backup and the TDR registry values;
+	// run it outside the transaction lock so a slow nvidia-smi never holds it.
 	cmd := newHiddenCommand("nvidia-smi", "-pm", "1")
 	if err := cmd.Run(); err == nil {
 		logs = append(logs, "[POWER OPTIMIZED] Persistence Mode enabled via nvidia-smi")
@@ -429,46 +458,49 @@ func tdrRestoreLogs(b *TDRBackup) []string {
 	return []string{tdrDelayRestoreLog(b), tdrDdiRestoreLog(b)}
 }
 
-// RestoreTDRBackup writes the backed-up original TDR values back to the registry:
-// values that existed before the tweak are restored to their original numbers,
-// values that did not exist are deleted. The backup file is removed after a
-// fully successful restore so the GUI restore button state matches the disk.
 func RestoreTDRBackup() ([]string, error) {
-	b, err := LoadTDRBackup()
-	if err != nil {
-		return nil, fmt.Errorf("no TDR backup available (%w)", err)
-	}
-
-	hKey, err := openGraphicsDriversKey()
-	if err != nil {
-		return nil, err
-	}
-	defer procRegCloseKey.Call(hKey)
-
-	// Append each value's log line only after its write/delete succeeds
-	// (same pattern as ApplyStabilityTweaks): a failed write must not
-	// leave a success line behind for an operation that never happened.
 	var logs []string
-	if b.HadDelay {
-		if err := writeRegistryDword(hKey, "TdrDelay", b.OrigDelay); err != nil {
-			return logs, err
+	err := withTDRLock(func() error {
+		// Re-read under the transaction lock: another instance may have restored
+		// or re-saved since this call started, so the baseline must be current.
+		b, err := loadTDRBackupWithRetry(5, 20*time.Millisecond)
+		if err != nil {
+			return fmt.Errorf("no TDR backup available (%w)", err)
 		}
-	} else if err := deleteRegistryValue(hKey, "TdrDelay"); err != nil {
-		return logs, err
-	}
-	logs = append(logs, tdrDelayRestoreLog(b))
-	if b.HadDdi {
-		if err := writeRegistryDword(hKey, "TdrDdiDelay", b.OrigDdi); err != nil {
-			return logs, err
-		}
-	} else if err := deleteRegistryValue(hKey, "TdrDdiDelay"); err != nil {
-		return logs, err
-	}
-	logs = append(logs, tdrDdiRestoreLog(b))
 
-	if err := os.Remove(tdrBackupPath()); err == nil {
-		logs = append(logs, "[TDR RESTORE] Backup file removed; registry values are back to their original state.")
+		hKey, err := openGraphicsDriversKey()
+		if err != nil {
+			return err
+		}
+		defer procRegCloseKey.Call(hKey)
+
+		// Append each value's log line only after its write/delete succeeds
+		// (same pattern as ApplyStabilityTweaks): a failed write must not
+		// leave a success line behind for an operation that never happened.
+		if b.HadDelay {
+			if err := writeRegistryDword(hKey, "TdrDelay", b.OrigDelay); err != nil {
+				return err
+			}
+		} else if err := deleteRegistryValue(hKey, "TdrDelay"); err != nil {
+			return err
+		}
+		logs = append(logs, tdrDelayRestoreLog(b))
+		if b.HadDdi {
+			if err := writeRegistryDword(hKey, "TdrDdiDelay", b.OrigDdi); err != nil {
+				return err
+			}
+		} else if err := deleteRegistryValue(hKey, "TdrDdiDelay"); err != nil {
+			return err
+		}
+		logs = append(logs, tdrDdiRestoreLog(b))
+
+		if err := os.Remove(tdrBackupPath()); err == nil {
+			logs = append(logs, "[TDR RESTORE] Backup file removed; registry values are back to their original state.")
+		}
+		return nil
+	})
+	if err != nil {
+		return logs, err
 	}
 	return logs, nil
 }
-

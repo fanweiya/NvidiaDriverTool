@@ -1,13 +1,13 @@
 # NVIDIA 官方驱动下载与部署工具 (NvidiaDriverTool)
 
-[![Go](https://img.shields.io/badge/Language-Go%201.20+-00ADD8?style=flat&logo=go)](https://go.dev/)
+[![Go](https://img.shields.io/badge/Language-Go%201.27.3+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat&logo=windows)](https://microsoft.com)
-[![Architecture](https://img.shields.io/badge/Subsystem-Native%20Win32%20GUI%20%2F%20CLI-success)](#)
+[![Architecture](https://img.shields.io/badge/Subsystem-mygo%20native%20UI%20%2F%20CLI-success)](#)
 [![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External%20DLLs-brightgreen)](#)
 
 专为**高内涵显微成像、工业视觉分析与深度学习科研/生产环境**打造的高稳定性独立显卡驱动拉取与自动化部署工具。
 
-**纯原生 Go + Win32 API 研发**，无需 Python、无需外部 DLL 运行库、无需 Chrome/Selenium 浏览器驱动，双击单文件即可运行。
+**纯 Go + mygo 原生 UI 研发**，无需 Python、无需外部 DLL 运行库、无需 WebView2 / Electron / Chrome 浏览器驱动，无 cgo，双击单文件即可运行。
 
 ---
 
@@ -36,15 +36,25 @@
    - 针对瞬时网络抖动自动实施指数退避重试（遵循官方 `Retry-After` 限流协议）。
    - 完备的断点续传机制（保留 `.downloading` 与校验配置），支持窗口随时暂停/恢复或下次重新拉取。
    - 智能下载完整性校验：核对标头与二进制特征，自动剔除重定向网页异常。
-3. **原生无依赖 Win32 架构**：
-   - 纯 Win32 API 消息循环驱动，无臃肿 Webview2 或 Electron 开销，启动极速、内存占用低。
-   - 彩色高亮日志框基于 `msftedit.dll`（RichEdit），智能降级兼容各类老旧工控机与精简版 Windows 系统。
+3. **mygo 原生 UI 架构**：
+   - 界面由 mygo 在 GPU 上绘制（Windows 使用 Direct3D 11），不启动网页视图，启动极速、内存占用低。
+   - 声明式界面自动跟随系统明暗主题与高 DPI 缩放，日志按语义着色、可选中复制、自动跟随末尾。
+   - 无障碍树暴露全部控件与分组，屏幕阅读器可读取。
 4. **系统防崩溃稳态增强 (TDR Tuning)**：
    - 针对长时间跑大模型推理或复杂 3D 渲染易触发的驱动超时，提供一键写入 `TdrDelay = 15s` 与 `TdrDdiDelay = 15s` 容差保护，自动备份原始注册表值。
 5. **智能运行态探测**：
    - 部署前自动探测并警示正在独占 GPU 的前台程序（如实时成像软件、推理服务、浏览器等），避免安装过程中出现设备锁死。
 6. **中英双语无缝切换**：
-   - 内置 110+ 键位的全动态国际化（i18n），支持运行时一键热切换界面语言。
+   - 内置 163 键的国际化（i18n），语言偏好持久化，运行时一键热切换界面与日志语言。
+7. **可诊断的运行日志**：
+   - 每行带时间戳，按级别着色；支持关键字搜索、级别过滤、一键清空与导出。
+   - 日志同时写入 `%LOCALAPPDATA%\NvidiaDriverTool\logs`，窗口关闭后仍可回溯。
+8. **可调整的部署设置**：
+   - 设置弹窗内可更换下载目录、填写 HTTP 代理，保存后立即生效。
+9. **关键操作的确认与善后**：
+   - 修改或还原 TDR 注册表前说明影响并要求确认；驱动安装完成且需要重启时提供「立即重启」。
+   - 安装与下载失败时，界面顶部给出错误摘要与「重试」入口。
+
 
 ---
 
@@ -121,7 +131,7 @@
 | `--gpu "<型号>"` | `""` | 手动指定目标显卡名称，跳过本地硬件探测 |
 | `--tdr-only` | `false` | 仅执行显卡超时恢复 (TDR) 稳态配置并退出 |
 | `--lang <zh\|en>` | `zh` | 指定运行与日志语言 |
-| `--selftest` | `false` | 自检运行环境（RichEdit、GPU占用进程探测、i18n映射表等） |
+| `--selftest` | `false` | 自检运行环境（原生 UI 后端、GPU 占用进程探测、i18n 映射表等） |
 
 ---
 
@@ -142,8 +152,8 @@
 ```
 D:\NvidiaDriverTool/
 ├── main.go                # 程序入口：CLI 参数解析、子系统分发、控制台附着调度
-├── gui.go                 # 原生 Win32 GUI 窗口渲染、事件循环、分段进度条、步骤节点
-├── i18n.go                # 中英双语映射字典 (110+ 词条，支持热切换)
+├── gui.go                 # mygo 原生 UI：声明式界面、状态模型、UI 线程编组、业务编排
+├── i18n.go                # 中英双语映射字典 (117 词条，支持热切换与偏好持久化)
 ├── detector.go            # 硬件检测引擎：nvidia-smi -> Win32 API -> 注册表 -> WMI 四级容灾
 ├── api.go                 # NVIDIA 官方元数据库匹配与 DCH / Studio / PB 直连检索
 ├── network.go             # 节点选择与自适应调度、重试策略、多地域 CDN 容灾
@@ -151,7 +161,8 @@ D:\NvidiaDriverTool/
 ├── downloader.go          # 下载进度统计、瞬时速度与 ETA 平滑计算
 ├── installer.go           # 官方安装包静默执行引擎、UAC 提权执行与进程监听
 ├── optimizer.go           # Windows TDR 超时注册表写入与安全备份机制
-├── notifications.go       # GPU 资源占用进程扫描与冲突拦截预警
+├── notifications.go       # ENLINK 通知结构解析（历史兼容）
+├── win32_compat.go        # 后端仍需的 Win32 系统调用声明
 ├── types.go               # 数据结构体定义 (GPUInfo, ProductMeta, DriverInfo 等)
 ├── version.rc             # Windows 原生 PE 资源描述文件 (包含官方图标与程序版本号)
 ├── build.bat              # 单文件全自动构建脚本
@@ -163,8 +174,8 @@ D:\NvidiaDriverTool/
 ## 编译与构建指南
 
 ### 依赖环境
-- **Go**：1.20 或更高版本（需支持 `windows/amd64`）。
-- **windres**：包含在 MinGW / TDM-GCC 工具链中，用于编译嵌入 Windows 图标与元信息。
+- **Go 1.27.3+**：mygo 要求 Go 1.27.3（需支持 `windows/amd64`）。本机 Go 版本较低时设置 `GOTOOLCHAIN=auto` 自动获取对应工具链。
+- **windres**（可选）：包含在 MinGW / TDM-GCC 工具链中，用于重新编译嵌入 Windows 图标与元信息；缺失时沿用已有的 `version.syso`。
 
 ### 编译步骤
 在项目根目录下直接双击运行：
@@ -172,16 +183,20 @@ D:\NvidiaDriverTool/
 .\build.bat
 ```
 
-脚本将自动执行以下两步：
-1. **生成资源对象**：
+脚本将自动执行以下三步：
+1. **生成资源对象**（windres 可用时）：
    ```cmd
    windres -i version.rc -O coff -o version.syso
    ```
-2. **构建无黑框轻量单文件**：
+2. **解析模块依赖**：
+   ```cmd
+   go mod tidy
+   ```
+3. **构建无黑框轻量单文件**：
    ```cmd
    go build -ldflags "-s -w -H windowsgui" -o "NvidiaDriverTool.exe" .
    ```
-最终在当前目录生成大小约 7~8MB 的独立可执行程序 `NvidiaDriverTool.exe`。
+最终在当前目录生成约 14MB 的独立可执行程序 `NvidiaDriverTool.exe`（含 mygo 原生 UI 运行时）。
 
 ---
 

@@ -13,6 +13,9 @@ import (
 // to os.UserHomeDir() and os.TempDir() to prevent path degradation when
 // USERPROFILE is unset in non-interactive/system service sessions.
 func defaultDownloadDir() string {
+	if configured := loadSettings().DownloadDir; configured != "" {
+		return configured
+	}
 	if profile := os.Getenv("USERPROFILE"); profile != "" {
 		return filepath.Join(profile, "Downloads")
 	}

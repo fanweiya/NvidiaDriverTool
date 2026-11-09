@@ -40,11 +40,11 @@ func DownloadDriver(address, targetDir string, progress ProgressCallback) (strin
 // Progress and resume state are untouched by pause/resume, so a paused
 // download continues where it stopped.
 type DownloadControl struct {
-	mu       sync.Mutex
-	cond     *sync.Cond
-	paused   bool
-	aborted  bool     // set by Abort(); checked by retry loops to bail out
-	abortFn  func()   // cancels the HTTP transport, aborting all in-flight requests
+	mu      sync.Mutex
+	cond    *sync.Cond
+	paused  bool
+	aborted bool   // set by Abort(); checked by retry loops to bail out
+	abortFn func() // cancels the HTTP transport, aborting all in-flight requests
 }
 
 func NewDownloadControl() *DownloadControl {
@@ -292,6 +292,7 @@ func downloadAttempt(client *http.Client, address, dir string, progress Progress
 		return "", err
 	}
 	defer resp.Body.Close()
+	resp.Body = &rateLimitedBody{r: resp.Body}
 	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 		os.Remove(partial + ".json")
 		return "", fmt.Errorf("resume range expired; restarting: %w", io.ErrUnexpectedEOF)
@@ -444,3 +445,31 @@ func computeFileSHA256(path string) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
+
+// downloadSpeedLimitKB 是当前的下载限速（KB/s），0 表示不限速；改动立即对进行中的下载生效。
+var downloadSpeedLimitKB atomic.Int64
+
+// rateLimitedBody 按每秒字节数限制读取速度，用于下载限速。
+type rateLimitedBody struct {
+	r     io.ReadCloser
+	start time.Time
+	read  int64
+}
+
+func (b *rateLimitedBody) Read(p []byte) (int, error) {
+	if b.start.IsZero() {
+		b.start = time.Now()
+	}
+	n, err := b.r.Read(p)
+	b.read += int64(n)
+	if limit := downloadSpeedLimitKB.Load(); limit > 0 && n > 0 {
+		perSecond := limit * 1024
+		expected := time.Duration(float64(b.read) / float64(perSecond) * float64(time.Second))
+		if wait := expected - time.Since(b.start); wait > 0 {
+			time.Sleep(wait)
+		}
+	}
+	return n, err
+}
+
+func (b *rateLimitedBody) Close() error { return b.r.Close() }

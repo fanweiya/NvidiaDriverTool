@@ -27,3 +27,4 @@ NvidiaDriverTool.exe~
 # root *.png are ignored except app icon
 /*.png
 !/app_icon_transparent.png
+!/app_icon_32.png

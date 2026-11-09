@@ -29,9 +29,6 @@ func TestI18nCompleteness(t *testing.T) {
 // except the intentional language-toggle label.
 func TestNoChineseLeakInEnglish(t *testing.T) {
 	for k, v := range enStrings {
-		if k == "btn_lang" {
-			continue // shows the target language on purpose
-		}
 		for _, ch := range v {
 			if ch >= 0x4E00 && ch <= 0x9FFF {
 				t.Errorf("enStrings[%q] leaks Chinese: %q", k, v)
@@ -120,8 +117,8 @@ func TestContainsVersionLike(t *testing.T) {
 func TestFindLatestDriverInDownloads(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"chrome_setup.exe":  "x",
-		"notes.txt":         "x",
+		"chrome_setup.exe": "x",
+		"notes.txt":        "x",
 		"616.92-desktop-win10-win11-64bit-international-dch-whql.exe": "driver",
 	}
 	for name := range files {

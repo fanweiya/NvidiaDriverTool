@@ -145,4 +145,3 @@ func TestMatchGPUMaxQVariants(t *testing.T) {
 		})
 	}
 }
-

@@ -344,9 +344,9 @@ var winTrustActionGenericVerifyV2 = syscall.GUID{
 }
 
 type winTrustFileInfo struct {
-	cbStruct      uint32
-	pcwszFilePath *uint16
-	hFile         uintptr
+	cbStruct       uint32
+	pcwszFilePath  *uint16
+	hFile          uintptr
 	pgKnownSubject uintptr
 }
 

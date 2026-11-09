@@ -1,8 +1,8 @@
 #pragma code_page(65001)
 
 1 ICON "app.ico"
-1 24 "app.manifest"
 
+// mygo sets PerMonitorV2 DPI awareness itself; no embedded application manifest.
 1 VERSIONINFO
 FILEVERSION     1,0,0,0
 PRODUCTVERSION  1,0,0,0
