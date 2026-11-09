@@ -16,7 +16,13 @@ if %ERRORLEVEL% neq 0 (
 )
 
 echo [2/3] Resolving Go modules...
-"C:\Program Files\Go\bin\go.exe" mod tidy
+where go >nul 2>nul
+if %ERRORLEVEL% neq 0 (
+    echo [BUILD FAILED] Go toolchain not found in PATH. Install Go 1.27.3+ or add it to PATH.
+    pause
+    exit /b 1
+)
+go mod tidy
 if %ERRORLEVEL% neq 0 (
     echo [BUILD FAILED] go mod tidy failed.
     pause
@@ -24,7 +30,7 @@ if %ERRORLEVEL% neq 0 (
 )
 
 echo [3/3] Compiling standalone executable...
-"C:\Program Files\Go\bin\go.exe" build -ldflags "-s -w -H windowsgui" -o "NvidiaDriverTool.exe" .
+go build -ldflags "-s -w -H windowsgui" -o "NvidiaDriverTool.exe" .
 
 if %ERRORLEVEL% equ 0 (
     echo.

@@ -83,7 +83,7 @@ func main() {
 	silentInstall := flag.Bool("silent", false, "Execute driver installer silently")
 	customGPU := flag.String("gpu", "", "Manually specify target GPU model (e.g. 'RTX 4000 Ada')")
 	lang := flag.String("lang", "", "UI language: zh or en (defaults to the Windows display language)")
-	selfTest := flag.Bool("selftest", false, "Check GUI/rich-edit availability and exit")
+	selfTest := flag.Bool("selftest", false, "Check the mygo UI backend and i18n tables, then exit")
 	flag.Parse()
 
 	// 语言优先级：命令行指定 > 用户已保存的选择 > 系统界面语言。
@@ -153,7 +153,7 @@ func runSelfTest() {
 
 func runCLI(auto bool, silent bool, manualGPU string) error {
 	fmt.Println("=========================================================")
-	fmt.Println("  NVIDIA Official Driver Downloader & Deployer v1.0")
+	fmt.Println("  " + T("cli_banner_title"))
 	fmt.Println(T("log_copyright"))
 	fmt.Println("=========================================================")
 

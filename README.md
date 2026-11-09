@@ -121,7 +121,10 @@
 # 4. 纯净系统调优：仅写入 TdrDelay=15s 超时容错注册表（需管理员权限，修改后需重启）
 .\NvidiaDriverTool.exe --tdr-only
 
-# 5. 指定英文输出（可自由与其他参数组合）
+# 5. 从备份还原 TDR 原始注册表值（撤销 --tdr-only 的修改，需管理员权限）
+.\NvidiaDriverTool.exe --tdr-restore
+
+# 6. 指定英文输出（可自由与其他参数组合）
 .\NvidiaDriverTool.exe --cli --lang en
 ```
 
@@ -134,7 +137,8 @@
 | `--silent` | `false` | 驱动安装包携带静默安装参数后台执行 |
 | `--gpu "<型号>"` | `""` | 手动指定目标显卡名称，跳过本地硬件探测 |
 | `--tdr-only` | `false` | 仅执行显卡超时恢复 (TDR) 稳态配置并退出 |
-| `--lang <zh\|en>` | `zh` | 指定运行与日志语言 |
+| `--tdr-restore` | `false` | 从备份还原 TDR 原始注册表值并退出 |
+| `--lang <zh\|en>` | `""` | 指定运行与日志语言；缺省时跟随 Windows 显示语言 |
 | `--selftest` | `false` | 自检运行环境（原生 UI 后端、GPU 占用进程探测、i18n 映射表等） |
 
 ---
@@ -222,3 +226,4 @@ D:\NvidiaDriverTool/
 - **开发维护**：fanweiya
 - **版本标识**：v1.0.0 Stable
 - **许可证**：[MIT](LICENSE)，版权归属上海睿钰生物科技有限公司
+- **商标声明**：NVIDIA、GeForce、Quadro、Tesla 等名称与标志归 NVIDIA Corporation 所有，不在本许可证的授权范围内；`app.ico` 仅用于标识本工具部署的官方驱动来源。

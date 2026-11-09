@@ -417,6 +417,7 @@ var zhStrings = map[string]string{
 	"info_open_folder": "[SAVE] 驱动存储目录: %s （已下载文件在此目录中）",
 
 	// CLI
+	"cli_banner_title": "NVIDIA 官方驱动下载与部署工具 v1.0",
 	"cli_no_auto_hint": "\n提示: 添加 --auto 参数可自动下载并安装此驱动。",
 
 	"single_instance_title": "程序已在运行",
@@ -668,6 +669,7 @@ var enStrings = map[string]string{
 	// Open folder hint after download
 	"info_open_folder": "[SAVE] Saved to folder: %s (downloaded file is in this directory)",
 
+	"cli_banner_title": "NVIDIA Official Driver Downloader & Deployer v1.0",
 	"cli_no_auto_hint": "\nRun with '--auto' to download and install this driver automatically.",
 
 	"single_instance_title": "Already running",
