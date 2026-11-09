@@ -4,6 +4,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat&logo=windows)](https://microsoft.com)
 [![Architecture](https://img.shields.io/badge/Subsystem-mygo%20native%20UI%20%2F%20CLI-success)](#)
 [![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External%20DLLs-brightgreen)](#)
+[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 专为**高内涵显微成像、工业视觉分析与深度学习科研/生产环境**打造的高稳定性独立显卡驱动拉取与自动化部署工具。
 
@@ -220,4 +221,4 @@ D:\NvidiaDriverTool/
 
 - **开发维护**：fanweiya
 - **版本标识**：v1.0.0 Stable
-- **代码归属**：内部私有管理与分发
+- **许可证**：[MIT](LICENSE)，版权归属上海睿钰生物科技有限公司

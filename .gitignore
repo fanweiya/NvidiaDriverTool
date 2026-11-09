@@ -26,5 +26,4 @@ NvidiaDriverTool.exe~
 # Temporary chat screenshots in project root (screenshots embedded in docs are in docs_gen/)
 # root *.png are ignored except app icon
 /*.png
-!/app_icon_transparent.png
 !/app_icon_32.png
