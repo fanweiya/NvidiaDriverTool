@@ -142,7 +142,6 @@ type GUIApp struct {
 	productsCache    []ProductMeta
 	downloadControl  atomic.Pointer[DownloadControl]
 	downloadPaused   atomic.Bool
-	pauseButtonMutex sync.Mutex
 	stepStateMu      sync.Mutex
 	suppressProgress atomic.Bool
 	installPhase     atomic.Bool
