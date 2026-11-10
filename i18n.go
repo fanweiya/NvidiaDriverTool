@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 )
 
@@ -21,7 +22,25 @@ type AppSettings struct {
 }
 
 // loadSettings 读取已保存的应用设置，缺失或损坏时返回零值。
+// settingsMu 串行化设置的读改写，避免并发保存互相覆盖。
+var settingsMu sync.Mutex
+
 func loadSettings() AppSettings {
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	return readSettings()
+}
+
+// updateSettings 在锁内完成读取、修改与写回。
+func updateSettings(mutate func(*AppSettings)) {
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	s := readSettings()
+	mutate(&s)
+	writeSettings(s)
+}
+
+func readSettings() AppSettings {
 	var s AppSettings
 	if data, err := os.ReadFile(settingsPath()); err == nil {
 		_ = json.Unmarshal(data, &s)
@@ -29,8 +48,8 @@ func loadSettings() AppSettings {
 	return s
 }
 
-// saveSettings 写回应用设置。
-func saveSettings(s AppSettings) {
+// writeSettings 写回应用设置。
+func writeSettings(s AppSettings) {
 	if data, err := json.MarshalIndent(s, "", "  "); err == nil {
 		_ = os.WriteFile(settingsPath(), data, 0644)
 	}
@@ -38,40 +57,27 @@ func saveSettings(s AppSettings) {
 
 // SaveDownloadDir 保存用户选择的下载目录。
 func SaveDownloadDir(dir string) {
-	s := loadSettings()
-	s.DownloadDir = dir
-	saveSettings(s)
+	updateSettings(func(s *AppSettings) { s.DownloadDir = dir })
 }
 
 // SaveProxySettings 保存代理模式与手动地址。
 func SaveProxySettings(mode, manual string) {
-	s := loadSettings()
-	s.ProxyMode = mode
-	s.Proxy = manual
-	saveSettings(s)
+	updateSettings(func(s *AppSettings) { s.ProxyMode = mode; s.Proxy = manual })
 }
 
 // SaveCloseToTray 保存「关闭时最小化到托盘」的选择。
 func SaveCloseToTray(v bool) {
-	s := loadSettings()
-	s.CloseToTray = v
-	saveSettings(s)
+	updateSettings(func(s *AppSettings) { s.CloseToTray = v })
 }
 
 // SaveSpeedLimit 保存下载限速（KB/s，0 表示不限速）。
 func SaveSpeedLimit(kb int) {
-	s := loadSettings()
-	s.SpeedLimitKB = kb
-	saveSettings(s)
+	updateSettings(func(s *AppSettings) { s.SpeedLimitKB = kb })
 }
 
 // SaveLastResult 记录上一次操作的结果与时间。
 func SaveLastResult(result, at, detail string) {
-	s := loadSettings()
-	s.LastResult = result
-	s.LastResultAt = at
-	s.LastResultDetail = detail
-	saveSettings(s)
+	updateSettings(func(s *AppSettings) { s.LastResult = result; s.LastResultAt = at; s.LastResultDetail = detail })
 }
 
 // proxyModeOf 返回代理模式，缺省时按是否填过地址推断。
@@ -97,9 +103,7 @@ func settingsPath() string {
 
 // SaveLangPref persists the chosen language to %LOCALAPPDATA%\NvidiaDriverTool\settings.json.
 func SaveLangPref(l Lang) {
-	s := loadSettings()
-	s.Language = string(l)
-	saveSettings(s)
+	updateSettings(func(s *AppSettings) { s.Language = string(l) })
 }
 
 // LoadLangPref loads the persisted language choice, returning "" if absent.

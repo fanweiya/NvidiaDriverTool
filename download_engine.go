@@ -282,7 +282,7 @@ func downloadAttempt(client *http.Client, address, dir string, progress Progress
 		return "", err
 	}
 	defer resp.Body.Close()
-	resp.Body = &rateLimitedBody{r: resp.Body}
+	resp.Body = &rateLimitedBody{r: resp.Body, control: control}
 	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 		os.Remove(partial + ".json")
 		return "", fmt.Errorf("resume range expired; restarting: %w", io.ErrUnexpectedEOF)
@@ -440,10 +440,12 @@ func computeFileSHA256(path string) (string, error) {
 var downloadSpeedLimitKB atomic.Int64
 
 // rateLimitedBody 按每秒字节数限制读取速度，用于下载限速。
+// 等待按 100ms 切片并检查暂停/中止，避免低限速时长时间无法响应取消。
 type rateLimitedBody struct {
-	r     io.ReadCloser
-	start time.Time
-	read  int64
+	r       io.ReadCloser
+	control *DownloadControl
+	start   time.Time
+	read    int64
 }
 
 func (b *rateLimitedBody) Read(p []byte) (int, error) {
@@ -451,15 +453,30 @@ func (b *rateLimitedBody) Read(p []byte) (int, error) {
 		b.start = time.Now()
 	}
 	n, err := b.r.Read(p)
+	if n <= 0 || err != nil {
+		return n, err
+	}
 	b.read += int64(n)
-	if limit := downloadSpeedLimitKB.Load(); limit > 0 && n > 0 {
+	for {
+		limit := downloadSpeedLimitKB.Load()
+		if limit <= 0 {
+			return n, nil
+		}
 		perSecond := limit * 1024
 		expected := time.Duration(float64(b.read) / float64(perSecond) * float64(time.Second))
-		if wait := expected - time.Since(b.start); wait > 0 {
-			time.Sleep(wait)
+		wait := expected - time.Since(b.start)
+		if wait <= 0 {
+			return n, nil
+		}
+		if wait > 100*time.Millisecond {
+			wait = 100 * time.Millisecond
+		}
+		time.Sleep(wait)
+		if b.control != nil && (b.control.Aborted() || b.control.PauseRequested()) {
+			// 让出控制权，由复制循环处理暂停与中止
+			return n, nil
 		}
 	}
-	return n, err
 }
 
 func (b *rateLimitedBody) Close() error { return b.r.Close() }

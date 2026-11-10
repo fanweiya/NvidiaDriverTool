@@ -1,11 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"syscall"
 	"unsafe"
-
-	"github.com/egoist/mygo"
 )
 
 // 后端逻辑（安装器提权、TDR 注册表锁、自检）仍直接调用的 Win32 入口。
@@ -61,12 +60,13 @@ func ensureSingleInstance() bool {
 			procSetForegroundWindow.Call(hwnd)
 			return false
 		}
-		_, _ = mygo.Dialog.Message(mygo.MessageOptions{
-			Type:    mygo.MessageInfo,
-			Title:   T("single_instance_title"),
-			Message: T("single_instance_body"),
-			Buttons: []string{T("btn_confirm")},
-		})
+		// App.Run 之前不能弹 mygo 对话框（会 panic），只打印提示。
+		fmt.Println(T("single_instance_body"))
+		return false
+	}
+	if h == 0 {
+		// 互斥量创建失败时不能当作独占成功，否则会出现并发的第二个实例。
+		fmt.Println(T("single_instance_body"))
 		return false
 	}
 	singleInstanceMutex = h

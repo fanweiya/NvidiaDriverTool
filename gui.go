@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -672,12 +673,12 @@ func (app *GUIApp) closeSettings() {
 
 // resetSettings 恢复下载目录、代理与限速的默认值。
 func (app *GUIApp) resetSettings() {
-	s := loadSettings()
-	s.DownloadDir = ""
-	s.Proxy = ""
-	s.ProxyMode = "system"
-	s.SpeedLimitKB = 0
-	saveSettings(s)
+	updateSettings(func(s *AppSettings) {
+		s.DownloadDir = ""
+		s.Proxy = ""
+		s.ProxyMode = "system"
+		s.SpeedLimitKB = 0
+	})
 	downloadSpeedLimitKB.Store(0)
 	app.settingsDirty = false
 	app.postTask(func() {
@@ -713,12 +714,22 @@ func (app *GUIApp) testProxy() {
 	go func() {
 		app.appendLog(T("info_proxy_testing"))
 		client := newNvidiaClientWithProxy(8*time.Second, mode, manual)
-		resp, err := client.Get("https://www.nvidia.cn/")
+		req, err := http.NewRequest("GET", "https://www.nvidia.cn/", nil)
+		if err != nil {
+			app.appendLog(fmt.Sprintf(T("err_proxy_test"), err))
+			return
+		}
+		setNvidiaHeaders(req, "text/html,application/xhtml+xml,*/*; q=0.8")
+		resp, err := client.Do(req)
 		if err != nil {
 			app.appendLog(fmt.Sprintf(T("err_proxy_test"), err))
 			return
 		}
 		_ = resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode > 299 {
+			app.appendLog(fmt.Sprintf(T("err_proxy_test"), fmt.Sprintf("HTTP %d", resp.StatusCode)))
+			return
+		}
 		app.appendLog(fmt.Sprintf(T("info_proxy_test_ok"), resp.StatusCode))
 	}()
 }
@@ -751,7 +762,7 @@ func (app *GUIApp) checkDriverUpdate() {
 			app.appendLog(T("warn_need_detect"))
 			return
 		}
-		products := app.productsCache
+		products := app.products()
 		if len(products) == 0 {
 			p, err := FetchMetadataWithLog(app.appendLog)
 			if err != nil {
@@ -759,7 +770,7 @@ func (app *GUIApp) checkDriverUpdate() {
 				return
 			}
 			products = p
-			app.productsCache = p
+			app.setProducts(p)
 		}
 		matched, err := MatchGPU(gpu.Name, products)
 		if err != nil {
@@ -1254,9 +1265,51 @@ func (app *GUIApp) localGPU() *LocalGPUInfo {
 	return app.detectedGPU
 }
 
+// products 返回缓存的官方产品元数据库；工作协程与主线程都会读写，必须加锁。
+func (app *GUIApp) products() []ProductMeta {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	return app.productsCache
+}
+
+// setProducts 覆盖产品元数据库缓存。
+func (app *GUIApp) setProducts(p []ProductMeta) {
+	app.mu.Lock()
+	app.productsCache = p
+	app.mu.Unlock()
+}
+
+// driver 返回当前检索到的驱动信息。
+func (app *GUIApp) driver() *DriverInfo {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	return app.driverInfo
+}
+
+// setDriver 覆盖当前驱动信息。
+func (app *GUIApp) setDriver(d *DriverInfo) {
+	app.mu.Lock()
+	app.driverInfo = d
+	app.mu.Unlock()
+}
+
+// matchedMetaOf 返回匹配到的产品元数据。
+func (app *GUIApp) matchedMetaOf() *ProductMeta {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	return app.matchedMeta
+}
+
+// setMatchedMeta 覆盖匹配到的产品元数据。
+func (app *GUIApp) setMatchedMeta(m *ProductMeta) {
+	app.mu.Lock()
+	app.matchedMeta = m
+	app.mu.Unlock()
+}
+
 func (app *GUIApp) clearDriverState() {
-	app.matchedMeta = nil
-	app.driverInfo = nil
+	app.setMatchedMeta(nil)
+	app.setDriver(nil)
 	app.downloadedFile = ""
 	app.setStatus(stMatchModel, T("st_wait_query"))
 	app.setStatus(stMatchVer, T("st_wait_query"))
@@ -1289,10 +1342,10 @@ func (app *GUIApp) printCurrentStatus() {
 			app.appendLog(fmt.Sprintf(T("info_ver_ok"), verText))
 		}
 	}
-	if app.matchedMeta != nil {
-		app.appendLog(fmt.Sprintf(T("info_match_ok"), app.matchedMeta.ProductNameMeta))
+	if m := app.matchedMetaOf(); m != nil {
+		app.appendLog(fmt.Sprintf(T("info_match_ok"), m.ProductNameMeta))
 	}
-	if d := app.driverInfo; d != nil {
+	if d := app.driver(); d != nil {
 		app.appendLog(fmt.Sprintf(T("info_driver_ok"), d.Version, d.Name))
 		app.appendLog(fmt.Sprintf(T("info_url"), d.DownloadURL))
 	}
@@ -1318,11 +1371,11 @@ func (app *GUIApp) relocalize() {
 		} else {
 			app.gpuStatus = fmt.Sprintf(T("st_ver_ok"), BaselineVersion)
 		}
-		if app.matchedMeta == nil {
+		if app.matchedMetaOf() == nil {
 			app.matchModel = T("st_wait_query")
 			app.matchVer = T("st_wait_query")
 			app.matchSize = ""
-		} else if app.driverInfo == nil {
+		} else if app.driver() == nil {
 			app.matchVer = T("st_wait_query")
 			app.matchSize = ""
 		}
@@ -1442,25 +1495,27 @@ func (app *GUIApp) queryInternal(pipeline bool) bool {
 	app.appendLog(T("log_step_query"))
 	app.progress("query", 0, T("node_query"), pipeline)
 	app.progress("query", 10, T("node_query"), pipeline)
-	if len(app.productsCache) == 0 {
-		products, err := FetchMetadataWithLog(app.appendLog)
+	products := app.products()
+	if len(products) == 0 {
+		p, err := FetchMetadataWithLog(app.appendLog)
 		if err != nil {
 			app.appendLog(fmt.Sprintf(T("err_meta_fail"), err))
 			app.setErrorProgress()
 			return false
 		}
-		app.productsCache = products
+		products = p
+		app.setProducts(products)
 	}
-	app.appendLog(fmt.Sprintf(T("info_meta_ok"), len(app.productsCache)))
+	app.appendLog(fmt.Sprintf(T("info_meta_ok"), len(products)))
 	app.progress("query", 30, T("node_query"), pipeline)
 
-	matched, err := MatchGPU(app.detectedGPU.Name, app.productsCache)
+	matched, err := MatchGPU(app.detectedGPU.Name, products)
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_match_fail"), err))
 		app.setErrorProgress()
 		return false
 	}
-	app.matchedMeta = matched
+	app.setMatchedMeta(matched)
 	app.setStatus(stMatchModel, matched.ProductNameMeta)
 	app.appendLog(fmt.Sprintf(T("info_match_ok"), matched.ProductNameMeta))
 
@@ -1472,7 +1527,7 @@ func (app *GUIApp) queryInternal(pipeline bool) bool {
 		app.setErrorProgress()
 		return false
 	}
-	app.driverInfo = driver
+	app.setDriver(driver)
 
 	proTag := driver.Name
 	app.setStatus(stMatchVer, fmt.Sprintf("v%s (%s)", driver.Version, proTag))
@@ -1492,7 +1547,8 @@ func (app *GUIApp) handleDownload() {
 
 func (app *GUIApp) downloadInternal(pipeline bool) bool {
 	app.downloadedFile = ""
-	if app.driverInfo == nil {
+	driver := app.driver()
+	if driver == nil {
 		app.appendLog(T("warn_need_query"))
 		return false
 	}
@@ -1502,7 +1558,7 @@ func (app *GUIApp) downloadInternal(pipeline bool) bool {
 	downloadDir := defaultDownloadDir()
 	_ = os.MkdirAll(downloadDir, 0755)
 	if free, err := freeSpaceBytes(downloadDir); err == nil {
-		needed := parseFileSize(app.driverInfo.FileSize)
+		needed := parseFileSize(driver.FileSize)
 		if needed > 0 && free < uint64(needed)+(256<<20) {
 			app.appendLog(fmt.Sprintf(T("err_disk_space"), free>>20, needed>>20))
 			app.setErrorProgress()
@@ -1510,7 +1566,7 @@ func (app *GUIApp) downloadInternal(pipeline bool) bool {
 		}
 	}
 
-	app.appendLog(fmt.Sprintf(T("log_step_down"), app.driverInfo.FileSize))
+	app.appendLog(fmt.Sprintf(T("log_step_down"), driver.FileSize))
 	app.appendLog(fmt.Sprintf(T("info_save_dir"), downloadDir))
 
 	ctrl := NewDownloadControl()
@@ -1526,7 +1582,7 @@ func (app *GUIApp) downloadInternal(pipeline bool) bool {
 
 	lastLoggedProgress := -1
 	eta := &etaTracker{}
-	savedPath, err := DownloadDriverWithControl(app.driverInfo.DownloadURL, downloadDir, func(pct int, speedMB, currMB, totMB float64) {
+	savedPath, err := DownloadDriverWithControl(driver.DownloadURL, downloadDir, func(pct int, speedMB, currMB, totMB float64) {
 		app.stepProgressFromDownload(pct, pipeline, eta, speedMB, currMB, totMB)
 		if pct/10 != lastLoggedProgress || pct == 100 {
 			lastLoggedProgress = pct / 10
@@ -1887,15 +1943,15 @@ func (app *GUIApp) warnBusyProcesses() {
 }
 
 func (app *GUIApp) matchedModelName() string {
-	if app.matchedMeta != nil {
-		return app.matchedMeta.ProductNameMeta
+	if m := app.matchedMetaOf(); m != nil {
+		return m.ProductNameMeta
 	}
 	return ""
 }
 
 func (app *GUIApp) matchedDriverVer() string {
-	if app.driverInfo != nil {
-		return app.driverInfo.Version
+	if d := app.driver(); d != nil {
+		return d.Version
 	}
 	return ""
 }
@@ -2377,7 +2433,9 @@ func StartGUI() {
 		app.setupTray()
 
 		app.win.OnClose(func(e *mygo.CloseEvent) {
-			if !app.isClosable() {
+			// isClosable() 为 true 表示无需确认、也不需要托盘，直接交给 mygo 关闭；
+			// 其余情况（下载/安装中、开启关闭到托盘）必须先阻止默认关闭。
+			if app.isClosable() {
 				return
 			}
 			e.PreventDefault()

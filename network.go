@@ -60,12 +60,18 @@ func parseProxyURL(address string) (*url.URL, error) {
 
 // systemProxyURL 读取 Windows 系统代理设置，未启用时返回 nil。
 func systemProxyURL() *url.URL {
-	const key = `SoftwareMicrosoftWindowsCurrentVersionInternet Settings`
+	const key = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 	enabled, ok := readHKCUDword(key, "ProxyEnable")
 	if !ok || enabled == 0 {
 		return nil
 	}
-	server := readHKCUString(key, "ProxyServer")
+	return parseSystemProxy(readHKCUString(key, "ProxyServer"))
+}
+
+// parseSystemProxy 解析注册表里的 ProxyServer：既支持 "host:port"，
+// 也支持 "http=host:port;https=host:port" 的按协议列表形式。
+func parseSystemProxy(server string) *url.URL {
+	server = strings.TrimSpace(server)
 	if server == "" {
 		return nil
 	}

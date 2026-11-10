@@ -18,6 +18,7 @@ var (
 	procRegSetValueExW   = advapi32.NewProc("RegSetValueExW")
 	procRegQueryValueExW = advapi32.NewProc("RegQueryValueExW")
 	procRegDeleteValueW  = advapi32.NewProc("RegDeleteValueW")
+	procRegCreateKeyExW  = advapi32.NewProc("RegCreateKeyExW")
 	procRegCloseKey      = advapi32.NewProc("RegCloseKey")
 
 	localTDRBackupMu sync.Mutex
@@ -338,7 +339,7 @@ func ApplyStabilityTweaks() ([]string, error) {
 
 		// Read and persist original values before any changes (for rollback reference).
 		// saveTDRBackupLocked is used because the transaction lock is already held.
-		_, backupLog, err := saveTDRBackupLocked()
+		backup, backupLog, err := saveTDRBackupLocked()
 		if err != nil {
 			return fmt.Errorf("failed to save TDR backup (registry modification aborted): %w", err)
 		}
@@ -366,11 +367,13 @@ func ApplyStabilityTweaks() ([]string, error) {
 		if err := writeRegistryDword(hKey, "TdrDelay", delayVal); err != nil {
 			return err
 		}
-		logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDelay = %d seconds (prevents AI/rendering false-positive timeout)", tdrDelaySec))
-
 		if err := writeRegistryDword(hKey, "TdrDdiDelay", delayVal); err != nil {
+			// 第二个值写失败时回滚已写入的值，避免只应用一半
+			rollbackRegistryValue(hKey, backup, "TdrDelay")
+			logs = append(logs, "[TDR ROLLBACK] TdrDelay reverted because TdrDdiDelay could not be written")
 			return err
 		}
+		logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDelay = %d seconds (prevents AI/rendering false-positive timeout)", tdrDelaySec))
 		logs = append(logs, fmt.Sprintf("[TDR OPTIMIZED] Successfully set TdrDdiDelay = %d seconds", tdrDelaySec))
 		return nil
 	})
@@ -407,6 +410,27 @@ func openGraphicsDriversKey() (uintptr, error) {
 }
 
 // writeRegistryDword writes a DWORD value into an already-open key.
+// rollbackRegistryValue 把单个 TDR 值还原为备份记录的原始状态；原本不存在的值会被删除。
+func rollbackRegistryValue(hKey uintptr, backup *TDRBackup, valueName string) {
+	if backup == nil {
+		return
+	}
+	had, original := false, uint32(0)
+	switch valueName {
+	case "TdrDelay":
+		had, original = backup.HadDelay, backup.OrigDelay
+	case "TdrDdiDelay":
+		had, original = backup.HadDdi, backup.OrigDdi
+	default:
+		return
+	}
+	if !had {
+		_ = deleteRegistryValue(hKey, valueName)
+		return
+	}
+	_ = writeRegistryDword(hKey, valueName, original)
+}
+
 func writeRegistryDword(hKey uintptr, valueName string, value uint32) error {
 	nameW, _ := syscall.UTF16PtrFromString(valueName)
 	ret, _, _ := procRegSetValueExW.Call(
