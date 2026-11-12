@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Resolve Windows resource compiler
+        id: windres
+        shell: pwsh
+        run: |
+          $candidates = @(
+            'C:\msys64\mingw64\bin\windres.exe',
+            'C:\mingw64\bin\windres.exe',
+            'C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\windres.exe'
+          )
+          foreach ($candidate in $candidates) {
+            if (Test-Path $candidate) {
+              "path=$candidate" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              exit 0
+            }
+          }
+          choco install mingw -y --no-progress
+          $fallback = 'C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\windres.exe'
+          if (-not (Test-Path $fallback)) { throw 'windres not available' }
+          "path=$fallback" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Compile version resource
+        shell: pwsh
+        run: |
+          & "${{ steps.windres.outputs.path }}" -i version.rc -O coff -o version.syso
+          if ($LASTEXITCODE -ne 0) { throw 'windres failed' }
+
+      - name: Build executable
+        run: go build -ldflags "-s -w -H windowsgui" -o NvidiaDriverTool.exe .
+
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: NvidiaDriverTool-ci
+          path: NvidiaDriverTool.exe
+          retention-days: 7
