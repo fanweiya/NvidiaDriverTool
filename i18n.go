@@ -315,8 +315,9 @@ var zhStrings = map[string]string{
 
 	// Log / runtime
 	"log_banner1":   "=========================================================================",
-	"log_title":     "  NVIDIA 官方驱动极速拉取与部署工具 v1.0",
-	"log_copyright": "  版权所有: 上海睿钰生物科技有限公司",
+	"log_title":       "  NVIDIA 官方驱动极速拉取与部署工具 v1.0",
+	"log_copyright":   "  版权所有: 上海睿钰生物科技有限公司",
+	"about_copyright": "版权所有: 上海睿钰生物科技有限公司",
 	"log_support":   "  支持: NVIDIA GeForce / RTX / Quadro 全系列显卡与计算卡",
 	"log_inst_log":  "  安装日志位置: C:\\ProgramData\\NVIDIA Corporation\\NVIDIA Installer2 (安装异常时查看)",
 
@@ -580,8 +581,9 @@ var enStrings = map[string]string{
 	"st_wait_query":  "Waiting for query...",
 
 	"log_banner1":   "=========================================================================",
-	"log_title":     "  NVIDIA Official Driver Downloader & Deployer v1.0",
-	"log_copyright": "  Copyright: Shanghai Ruiyu Biotech Co., Ltd.",
+	"log_title":       "  NVIDIA Official Driver Downloader & Deployer v1.0",
+	"log_copyright":   "  Copyright: Shanghai Ruiyu Biotech Co., Ltd.",
+	"about_copyright": "Copyright: Shanghai Ruiyu Biotech Co., Ltd.",
 	"log_support":   "  Supports: NVIDIA GeForce / RTX / Quadro full series",
 	"log_inst_log":  "  Install log location: C:\\ProgramData\\NVIDIA Corporation\\NVIDIA Installer2 (check here on failure)",
 

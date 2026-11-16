@@ -2320,7 +2320,7 @@ func (app *GUIApp) view(c *ui.Context) {
 				ui.Text(c, T("win_title")).FontSize(17).Bold()
 				ui.Text(c, fmt.Sprintf(T("about_version"), appVersion, BaselineVersion)).
 					FontSize(12).TextColor(t.TextMuted)
-				ui.Text(c, T("log_copyright")).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, T("about_copyright")).FontSize(12).TextColor(t.TextMuted)
 				ui.Divider(c)
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, T("lbl_download_dir")).Width(120).FontSize(12).TextColor(t.TextMuted)
