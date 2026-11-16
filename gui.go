@@ -16,6 +16,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
+	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -47,7 +50,7 @@ const stepSpanQuarter = 25
 var appIconPNG []byte
 
 // appVersion 是界面展示的版本号。
-const appVersion = "1.0"
+const appVersion = "1.0.1"
 
 // installerLogDir 是 NVIDIA 安装程序写入详细日志的目录。
 const installerLogDir = `C:\ProgramData\NVIDIA Corporation\NVIDIA Installer2`
@@ -509,15 +512,49 @@ func (app *GUIApp) copyLogLine(l logLine) {
 
 // buildTrayMenu 构建托盘菜单。
 func (app *GUIApp) buildTrayMenu() *mygo.Menu {
+	bringToFront := func() {
+		app.postTask(func() {
+			if app.win != nil {
+				app.win.Show()
+				app.win.Focus()
+			}
+		})
+	}
+
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Label: T("tray_show"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			bringToFront()
+		}},
+		mygo.Separator(),
+		{Label: T("tray_auto"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			bringToFront()
+			app.startOperation(app.handleAuto)
+		}},
+		{Label: T("tray_check_driver"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			bringToFront()
+			app.checkDriverUpdate()
+		}},
+		{Label: T("tray_open_download"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			app.openDownloadDir()
+		}},
+		mygo.Separator(),
+		{Label: T("tray_settings"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			bringToFront()
 			app.postTask(func() {
-				if app.win != nil {
-					app.win.Show()
-					app.win.Focus()
-				}
+				app.settingsOpen = true
 			})
 		}},
+		{Label: T("tray_open_log"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			_ = mygo.Shell.OpenPath(installerLogDir)
+		}},
+		{Label: T("tray_check_self_update"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			updater.CheckForUpdates()
+		}},
+		{Label: T("tray_about"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			bringToFront()
+			go app.showAbout()
+		}},
+		mygo.Separator(),
 		{Label: T("tray_quit"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			go app.confirmThenClose()
 		}},
@@ -1411,6 +1448,11 @@ func (app *GUIApp) switchLanguage(tag Lang) {
 	}
 	SetLang(tag)
 	SaveLangPref(tag)
+	if tag == LangEN {
+		mygo.App.SetLocale("en")
+	} else {
+		mygo.App.SetLocale("zh-Hans")
+	}
 	app.lastError = ""
 	app.relocalize()
 	app.clearLog()
@@ -2321,6 +2363,9 @@ func (app *GUIApp) view(c *ui.Context) {
 					if ui.Button(c, T("btn_check_update")).Disabled(app.updateChecking.Load()).Clicked() {
 						app.checkDriverUpdate()
 					}
+					if ui.Button(c, T("btn_check_app_update")).Clicked() {
+						updater.CheckForUpdates()
+					}
 					ui.Spacer(c)
 					if ui.Button(c, T("btn_close")).Clicked() {
 						app.aboutOpen = false
@@ -2384,6 +2429,12 @@ func StartGUI() {
 		return
 	}
 
+	mygo.App.SetLanguages("zh-Hans", "en")
+	if currentLang.Load() == 1 {
+		mygo.App.SetLocale("en")
+	} else {
+		mygo.App.SetLocale("zh-Hans")
+	}
 	app := &GUIApp{
 		controlsEnabled: true,
 		cleanInstall:    atomic.Bool{},
@@ -2418,6 +2469,7 @@ func StartGUI() {
 	app.openLogFile()
 	app.printLogBanner()
 
+	mygo.Use(native.Plugin)
 	mygo.App.SetName("NVIDIA Driver Tool")
 	mygo.App.WhenReady(func() {
 		app.win = mygo.NewWindow(mygo.WindowOptions{

@@ -122,3 +122,23 @@ func sscanfHelper(s string, a, b *int) (int, error) {
 	}
 	return 0, nil
 }
+
+// TestTrayMenuLanguageSwitch verifies that buildTrayMenu reflects the active language.
+func TestTrayMenuLanguageSwitch(t *testing.T) {
+	app := &GUIApp{}
+	t.Cleanup(func() { SetLang(LangZH) })
+
+	SetLang(LangZH)
+	menuZH := app.buildTrayMenu()
+	itemsZH := menuZH.Items()
+	if len(itemsZH) == 0 || itemsZH[0].Label != "显示主窗口" {
+		t.Fatalf("中文托盘菜单首项应为 显示主窗口，实际为: %+v", itemsZH)
+	}
+
+	SetLang(LangEN)
+	menuEN := app.buildTrayMenu()
+	itemsEN := menuEN.Items()
+	if len(itemsEN) == 0 || itemsEN[0].Label != "Show window" {
+		t.Fatalf("英文托盘菜单首项应为 Show window，实际为: %+v", itemsEN)
+	}
+}
