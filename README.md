@@ -23,6 +23,7 @@
 - [源码结构与模块职责](#源码结构与模块职责)
 - [编译与构建指南](#编译与构建指南)
 - [常见问题与安全提示](#常见问题与安全提示)
+- [自动更新与网络行为说明](#自动更新与网络行为说明)
 
 ---
 
@@ -224,6 +225,23 @@ D:\NvidiaDriverTool/
 ## 许可证与维护
 
 - **开发维护**：fanweiya
-- **版本标识**：v1.0.0 Stable
+- **版本标识**：v1.0.1 Stable
 - **许可证**：[MIT](LICENSE)，版权归属上海睿钰生物科技有限公司
 - **商标声明**：NVIDIA、GeForce、Quadro、Tesla 等名称与标志归 NVIDIA Corporation 所有，不在本许可证的授权范围内；`app.ico` 仅用于标识本工具部署的官方驱动来源。
+
+---
+
+## 自动更新与网络行为说明
+
+1. **更新机制与有效渠道**：
+   - 自动更新功能仅对 `build.ps1`（使用 `mygo build`）产出的可执行文件有效，该构建流程会注入更新元数据端点与签名公钥。
+   - 纯 `go build` 构建产物（包括 CI 工作流与 GitHub Releases 发布的压缩包）未注入更新端点与公钥，在界面中点击「检查软件更新」会提示无法更新，属于预期表现。
+   - 官方发布的更新包以 `build.ps1 -Upload` 上传至 Cloudflare R2 的通道为准。
+
+2. **后台网络行为披露**：
+   - 具备自动更新功能的可执行文件启动后约 10 秒执行首次更新检查，此后默认每 24 小时检查一次。检查失败时最迟 1 小时后再次重试。
+   - 更新检查请求目标为 `https://pub-a10cccd3a68c4c18a5d4b3937de0dffd.r2.dev/nvidiadrivertool`（读取自 `mygo.json` 的 `updates.url` 配置）。
+
+3. **关闭自动更新检查**：
+   - 构建阶段：在源码中配置 `updater.Options.DisableAutomaticChecks: true` 即可在编译时禁用自动检查。
+   - 运行阶段：在配置文件 `%APPDATA%\NVIDIA Driver Tool\updater.json` 中将 `automaticChecks` 字段设置为 `false`（即 `{"automaticChecks": false}`）即可关闭周期性自动检查。

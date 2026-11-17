@@ -5,3 +5,9 @@
 - 集成自动更新功能与更新检查菜单。
 - 托盘菜单新增「检查更新」选项。
 - 关于对话框新增「检查软件更新」按钮。
+- 自动更新仅对 `build.ps1`（`mygo build`）产物有效：只有该构建方式注入更新 feed 地址与签名公钥。纯 `go build` 产物（含 CI 与 GitHub Releases 的 exe/zip）未注入更新端点与公钥，点击「检查软件更新」会弹出无法更新的提示窗口，属预期行为；对外发布以 `build.ps1 -Upload` 上传到 R2 的更新通道为准。
+- 披露后台网络行为：可更新产物启动约 10 秒后首次检查更新，默认每 24 小时检查一次，失败时最迟 1 小时后重试；请求目标为 `mygo.json` `updates.url`（`https://pub-a10cccd3a68c4c18a5d4b3937de0dffd.r2.dev/nvidiadrivertool`）。构建侧传入 `updater.Options.DisableAutomaticChecks: true` 可关闭自动检查；用户侧在 `%APPDATA%\NVIDIA Driver Tool\updater.json` 写入 `"automaticChecks": false` 亦可关闭。
+- 构建链路修复：主可执行文件缺失、上传脚本缺失或上传失败时 `build.ps1` 立即报错终止；旧便携包在每次打包前无条件删除，不再把上次构建的残留 zip 上传到 R2。
+- 版本标识统一为 1.0.1（version.rc、README、中英日志横幅）。
+- CI 新增 gofmt 格式校验步骤，未格式化的 Go 文件使流水线失败。
+- 托盘「打开下载目录」「打开安装日志」改为后台协程执行，不再阻塞主线程。

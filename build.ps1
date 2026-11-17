@@ -53,11 +53,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "mygo build 失败，退出码 $LASTEXITCODE"
 }
 
-# 复制一份主可执行文件到根目录，提供免安装单文件执行入口
+# 复制一份主可执行文件到根目录，提供免安装单文件执行入口；缺失时立即报错终止
 $builtExe = 'build\windows-amd64\NvidiaDriverTool.exe'
-if (Test-Path $builtExe) {
-    Copy-Item -Path $builtExe -Destination '.\NvidiaDriverTool.exe' -Force
+if (-not (Test-Path $builtExe)) {
+    throw "主可执行文件缺失: $builtExe（mygo build 未产出预期产物）"
 }
+Copy-Item -Path $builtExe -Destination '.\NvidiaDriverTool.exe' -Force
 
 # 打包免安装便携版 zip 压缩包
 $mygoConfig = Get-Content 'mygo.json' -Raw | ConvertFrom-Json
@@ -65,20 +66,23 @@ $ver = $mygoConfig.version
 $portableZipName = "nvidiadrivertool-$ver-windows-amd64-portable.zip"
 $portableZipPath = "build\windows-amd64\$portableZipName"
 
-if (Test-Path $builtExe) {
-    if (Test-Path $portableZipPath) {
-        Remove-Item $portableZipPath -Force
-    }
-    Compress-Archive -Path $builtExe -DestinationPath $portableZipPath
-    Write-Host "已生成免安装便携版: $portableZipPath"
+# 每次构建无条件先删旧包，避免打包或上传失败时残留上次构建的 zip
+if (Test-Path $portableZipPath) {
+    Remove-Item $portableZipPath -Force
 }
+Compress-Archive -Path $builtExe -DestinationPath $portableZipPath
+Write-Host "已生成免安装便携版: $portableZipPath"
 
 # 上传便携版压缩包到 R2 对象存储
-if ($Upload -and (Test-Path $portableZipPath)) {
+if ($Upload) {
     Write-Host "正在上传免安装便携版至 Cloudflare R2..."
     $uploader = 'C:\workspace\fanweiya相关\upload_r2.py'
-    if (Test-Path $uploader) {
-        & python $uploader $portableZipPath "nvidiadrivertool/$portableZipName" 'application/zip'
+    if (-not (Test-Path $uploader)) {
+        throw "上传脚本缺失: $uploader"
+    }
+    & python $uploader $portableZipPath "nvidiadrivertool/$portableZipName" 'application/zip'
+    if ($LASTEXITCODE -ne 0) {
+        throw "上传 R2 失败，退出码 $LASTEXITCODE"
     }
 }
 

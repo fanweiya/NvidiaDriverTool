@@ -535,7 +535,7 @@ func (app *GUIApp) buildTrayMenu() *mygo.Menu {
 			app.checkDriverUpdate()
 		}},
 		{Label: T("tray_open_download"), Click: func(*mygo.MenuItem, *mygo.Window) {
-			app.openDownloadDir()
+			go app.openDownloadDir()
 		}},
 		mygo.Separator(),
 		{Label: T("tray_settings"), Click: func(*mygo.MenuItem, *mygo.Window) {
@@ -545,7 +545,9 @@ func (app *GUIApp) buildTrayMenu() *mygo.Menu {
 			})
 		}},
 		{Label: T("tray_open_log"), Click: func(*mygo.MenuItem, *mygo.Window) {
-			_ = mygo.Shell.OpenPath(installerLogDir)
+			go func() {
+				_ = mygo.Shell.OpenPath(installerLogDir)
+			}()
 		}},
 		{Label: T("tray_check_self_update"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			updater.CheckForUpdates()

@@ -21,6 +21,16 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Check gofmt
+        shell: pwsh
+        run: |
+          $unformatted = gofmt -l .
+          if ($unformatted) {
+            Write-Host "::error::gofmt 校验未通过，以下文件需要格式化:"
+            Write-Host $unformatted
+            exit 1
+          }
+
       - name: Vet
         run: go vet ./...
 
