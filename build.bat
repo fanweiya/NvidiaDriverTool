@@ -41,5 +41,7 @@ if %ERRORLEVEL% equ 0 (
 ) else (
     echo.
     echo [BUILD FAILED] Error code: %ERRORLEVEL%
+    pause
+    exit /b 1
 )
 pause
