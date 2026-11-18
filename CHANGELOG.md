@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- 版本号收敛为单一事实源：窗口标题、CLI 横幅、日志标题统一由 appVersion 常量拼接，与 mygo.json、version.rc 保持一致（新增一致性测试锁定）。
+- README 构建主流程改为 build.ps1，build.bat 降为本地编译备选；build.bat 构建失败时以非零码退出。
+
 ## 1.0.1
 
 - 集成自动更新功能与更新检查菜单。

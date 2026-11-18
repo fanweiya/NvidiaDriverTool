@@ -53,7 +53,7 @@ var appIconPNG []byte
 // 一切展示用版本字符串都由它拼接，禁止再散落硬编码。发布时须与 mygo.json
 // 的 version、version.rc 的 FILEVERSION 同步改动，三者一致性由
 // version_consistency_test.go 锁定。
-const appVersion = "1.0.1"
+const appVersion = "1.0.2"
 
 // installerLogDir 是 NVIDIA 安装程序写入详细日志的目录。
 const installerLogDir = `C:\ProgramData\NVIDIA Corporation\NVIDIA Installer2`
