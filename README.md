@@ -174,7 +174,8 @@ D:\NvidiaDriverTool/
 ├── types.go               # 数据结构体定义 (GPUInfo, ProductMeta, DriverInfo 等)
 ├── app_icon_32.png        # 托盘与窗口图标（通过 go:embed 内嵌）
 ├── version.rc             # Windows 原生 PE 资源描述文件 (包含官方图标与程序版本号)
-├── build.bat              # 单文件全自动构建脚本
+├── build.ps1              # 正式构建与发布脚本（mygo build 打包；-Upload 发布更新包）
+├── build.bat              # 备选本地编译脚本（纯 go build，不含自动更新注入）
 └── .gitignore             # 预先配置的大文件与临时文件忽略规则
 ```
 
@@ -184,13 +185,33 @@ D:\NvidiaDriverTool/
 
 ### 依赖环境
 - **Go 1.27.3+**：mygo 要求 Go 1.27.3（需支持 `windows/amd64`）。本机 Go 版本较低时设置 `GOTOOLCHAIN=auto` 自动获取对应工具链。
-- **windres**（可选）：包含在 MinGW / TDM-GCC 工具链中，用于重新编译嵌入 Windows 图标与元信息；缺失时沿用已有的 `version.syso`。
+- **mygo 命令行工具**（主流程需要）：`build.ps1` 通过 `mygo build` 打包，须保证 `mygo` 在 PATH 中。
+- **windres**（可选，仅备选编译需要）：包含在 MinGW / TDM-GCC 工具链中，用于重新编译嵌入 Windows 图标与元信息；缺失时沿用已有的 `version.syso`。
 
 ### 编译步骤
-在项目根目录下直接双击运行：
+
+#### 主流程：正式构建与发布（build.ps1）
+
+在项目根目录下运行：
+```powershell
+.\build.ps1
+```
+
+脚本通过 `mygo build` 按 `mygo.json` 打包：注入更新元数据端点与签名公钥（自动更新仅对这种产物有效），在 `build\windows-amd64\` 下产出可执行文件与安装包，同时把主程序复制到项目根目录，并打包一份免安装便携版 zip。
+
+发布更新时加 `-Upload`，更新包与便携版 zip 将上传至 Cloudflare R2 更新通道：
+```powershell
+.\build.ps1 -Upload
+```
+
+#### 备选：普通本地编译（build.bat）
+
+只需本地编译一个单文件试跑时，可双击运行：
 ```powershell
 .\build.bat
 ```
+
+注意：`build.bat` 是纯 `go build` 产物，未注入更新端点与公钥，「检查软件更新」会提示无法更新（属预期表现），不作为正式发布渠道。
 
 脚本将自动执行以下三步：
 1. **生成资源对象**（windres 可用时）：

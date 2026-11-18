@@ -181,7 +181,7 @@ var zhStrings = map[string]string{
 	"network_retry":   "[NETWORK] 等待 %s 后重试...",
 	"network_resume":  "[NETWORK] 从 %.2f MB 继续下载。",
 	// Window & groups
-	"win_title":                  "NVIDIA 官方驱动下载与部署工具 v1.0",
+	"win_title":                  "NVIDIA 官方驱动下载与部署工具 v" + appVersion,
 	"group_local":                "【本机硬件与驱动状态】",
 	"group_match":                "【NVIDIA 官网驱动实时匹配结果】",
 	"group_options":              "【部署与稳态选项】",
@@ -315,7 +315,7 @@ var zhStrings = map[string]string{
 
 	// Log / runtime
 	"log_banner1":     "=========================================================================",
-	"log_title":       "  NVIDIA 官方驱动极速拉取与部署工具 v1.0.1",
+	"log_title":       "  NVIDIA 官方驱动极速拉取与部署工具 v" + appVersion,
 	"log_copyright":   "  版权所有: 上海睿钰生物科技有限公司",
 	"about_copyright": "版权所有: 上海睿钰生物科技有限公司",
 	"log_support":     "  支持: NVIDIA GeForce / RTX / Quadro 全系列显卡与计算卡",
@@ -423,7 +423,7 @@ var zhStrings = map[string]string{
 	"info_open_folder": "[SAVE] 驱动存储目录: %s （已下载文件在此目录中）",
 
 	// CLI
-	"cli_banner_title": "NVIDIA 官方驱动下载与部署工具 v1.0",
+	"cli_banner_title": "NVIDIA 官方驱动下载与部署工具 v" + appVersion,
 	"cli_no_auto_hint": "\n提示: 添加 --auto 参数可自动下载并安装此驱动。",
 
 	"single_instance_title":  "程序已在运行",
@@ -450,7 +450,7 @@ var enStrings = map[string]string{
 	"network_attempt":            "[NETWORK] Download source: %s (%d/%d)",
 	"network_retry":              "[NETWORK] Retrying in %s...",
 	"network_resume":             "[NETWORK] Resuming from %.2f MB.",
-	"win_title":                  "NVIDIA Official Driver Downloader & Deployer v1.0",
+	"win_title":                  "NVIDIA Official Driver Downloader & Deployer v" + appVersion,
 	"group_local":                "[ Local GPU & Driver Status ]",
 	"group_match":                "[ NVIDIA Official Driver Match ]",
 	"group_options":              "[ Deployment & Stability Options ]",
@@ -581,7 +581,7 @@ var enStrings = map[string]string{
 	"st_wait_query":  "Waiting for query...",
 
 	"log_banner1":     "=========================================================================",
-	"log_title":       "  NVIDIA Official Driver Downloader & Deployer v1.0.1",
+	"log_title":       "  NVIDIA Official Driver Downloader & Deployer v" + appVersion,
 	"log_copyright":   "  Copyright: Shanghai Ruiyu Biotech Co., Ltd.",
 	"about_copyright": "Copyright: Shanghai Ruiyu Biotech Co., Ltd.",
 	"log_support":     "  Supports: NVIDIA GeForce / RTX / Quadro full series",
@@ -684,7 +684,7 @@ var enStrings = map[string]string{
 	// Open folder hint after download
 	"info_open_folder": "[SAVE] Saved to folder: %s (downloaded file is in this directory)",
 
-	"cli_banner_title": "NVIDIA Official Driver Downloader & Deployer v1.0",
+	"cli_banner_title": "NVIDIA Official Driver Downloader & Deployer v" + appVersion,
 	"cli_no_auto_hint": "\nRun with '--auto' to download and install this driver automatically.",
 
 	"single_instance_title":  "Already running",

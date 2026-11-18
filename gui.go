@@ -49,7 +49,10 @@ const stepSpanQuarter = 25
 //go:embed app_icon_32.png
 var appIconPNG []byte
 
-// appVersion 是界面展示的版本号。
+// appVersion 是版本号的单一事实源：窗口标题、CLI 横幅、日志标题、关于框等
+// 一切展示用版本字符串都由它拼接，禁止再散落硬编码。发布时须与 mygo.json
+// 的 version、version.rc 的 FILEVERSION 同步改动，三者一致性由
+// version_consistency_test.go 锁定。
 const appVersion = "1.0.1"
 
 // installerLogDir 是 NVIDIA 安装程序写入详细日志的目录。
