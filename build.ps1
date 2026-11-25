@@ -11,6 +11,12 @@ if ($Upload -and (-not $env:AWS_ACCESS_KEY_ID -or -not $env:AWS_SECRET_ACCESS_KE
     throw '上传前必须设置 AWS_ACCESS_KEY_ID 与 AWS_SECRET_ACCESS_KEY'
 }
 
+# 上传脚本存在性在构建前就校验：缺失时直接失败，不浪费一次完整构建。
+$uploader = 'C:\workspace\fanweiya相关\upload_r2.py'
+if ($Upload -and -not (Test-Path -LiteralPath $uploader)) {
+    throw "上传脚本缺失: $uploader"
+}
+
 $candidates = @(
     (Join-Path $env:USERPROFILE 'sdk\go\bin'),
     (Join-Path $env:USERPROFILE 'go\bin'),
@@ -88,10 +94,6 @@ Write-Host "已生成免安装便携版: $portableZipPath"
 
 if ($Upload) {
     Write-Host '正在上传免安装便携版至 Cloudflare R2...'
-    $uploader = 'C:\workspace\fanweiya相关\upload_r2.py'
-    if (-not (Test-Path -LiteralPath $uploader)) {
-        throw "上传脚本缺失: $uploader"
-    }
     & python $uploader $portableZipPath "nvidiadrivertool/$portableZipName" 'application/zip'
     if ($LASTEXITCODE -ne 0) {
         throw "上传 R2 失败，退出码 $LASTEXITCODE"

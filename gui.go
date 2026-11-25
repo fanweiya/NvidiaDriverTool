@@ -707,11 +707,24 @@ func (app *GUIApp) closeSettings() {
 		app.postTask(func() {
 			app.settingsAsk = false
 			if err == nil && res.Button == 0 {
+				app.restoreSettingsInputs()
 				app.proxyDirty, app.speedLimitDirty = false, false
 				app.settingsOpen = false
 			}
 		})
 	}()
+}
+
+// restoreSettingsInputs 把代理与限速输入框恢复为已保存的值；放弃修改时调用，
+// 与启动时的初始加载保持一致（下载目录是选定即保存，不在此恢复）。
+func (app *GUIApp) restoreSettingsInputs() {
+	settings := loadSettings()
+	app.proxyMode = proxyModeOf(settings)
+	app.proxyInput = settings.Proxy
+	app.speedLimitInput = ""
+	if settings.SpeedLimitKB > 0 {
+		app.speedLimitInput = strconv.Itoa(settings.SpeedLimitKB)
+	}
 }
 
 // resetSettings 恢复下载目录、代理与限速的默认值。
@@ -983,6 +996,8 @@ func (app *GUIApp) browseDownloadDir() {
 }
 
 // saveProxy 校验并保存代理设置；手动模式地址无效时保留设置不变。
+// 非手动模式下输入框处于禁用状态，其文本未经校验，只保存模式，
+// 已保存的手动地址原样保留，不被输入框里的残留文本覆写。
 func (app *GUIApp) saveProxy() {
 	manual := strings.TrimSpace(app.proxyInput)
 	if app.proxyMode == "manual" {
@@ -990,6 +1005,8 @@ func (app *GUIApp) saveProxy() {
 			app.appendLog(fmt.Sprintf(T("err_proxy_invalid"), manual))
 			return
 		}
+	} else {
+		manual = loadSettings().Proxy
 	}
 	SaveProxySettings(app.proxyMode, manual)
 	app.proxyDirty = false
