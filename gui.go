@@ -53,7 +53,7 @@ var appIconPNG []byte
 // 一切展示用版本字符串都由它拼接，禁止再散落硬编码。发布时须与 mygo.json
 // 的 version、version.rc 的 FILEVERSION 同步改动，三者一致性由
 // version_consistency_test.go 锁定。
-const appVersion = "1.0.2"
+const appVersion = "1.0.3"
 
 // installerLogDir 是 NVIDIA 安装程序写入详细日志的目录。
 const installerLogDir = `C:\ProgramData\NVIDIA Corporation\NVIDIA Installer2`
@@ -128,7 +128,8 @@ type GUIApp struct {
 	proxyMode                       string
 	speedLimitInput                 string
 	focusSearch                     bool
-	settingsDirty                   bool
+	proxyDirty                      bool
+	speedLimitDirty                 bool
 	settingsAsk                     bool
 	updateChecking                  atomic.Bool
 	dlSpeedKB                       atomic.Int64
@@ -685,7 +686,7 @@ func (app *GUIApp) confirmThenClose() {
 
 // closeSettings 关闭设置弹窗；有未保存修改时先确认。
 func (app *GUIApp) closeSettings() {
-	if !app.settingsDirty {
+	if !app.proxyDirty && !app.speedLimitDirty {
 		app.settingsOpen = false
 		return
 	}
@@ -706,7 +707,7 @@ func (app *GUIApp) closeSettings() {
 		app.postTask(func() {
 			app.settingsAsk = false
 			if err == nil && res.Button == 0 {
-				app.settingsDirty = false
+				app.proxyDirty, app.speedLimitDirty = false, false
 				app.settingsOpen = false
 			}
 		})
@@ -722,7 +723,7 @@ func (app *GUIApp) resetSettings() {
 		s.SpeedLimitKB = 0
 	})
 	downloadSpeedLimitKB.Store(0)
-	app.settingsDirty = false
+	app.proxyDirty, app.speedLimitDirty = false, false
 	app.postTask(func() {
 		app.downloadDir = defaultDownloadDir()
 		app.proxyMode = "system"
@@ -745,7 +746,7 @@ func (app *GUIApp) saveSpeedLimit() {
 	}
 	SaveSpeedLimit(kb)
 	downloadSpeedLimitKB.Store(int64(kb))
-	app.settingsDirty = false
+	app.speedLimitDirty = false
 	app.appendLog(fmt.Sprintf(T("info_speed_limit"), kb))
 }
 
@@ -991,7 +992,7 @@ func (app *GUIApp) saveProxy() {
 		}
 	}
 	SaveProxySettings(app.proxyMode, manual)
-	app.settingsDirty = false
+	app.proxyDirty = false
 	switch app.proxyMode {
 	case "manual":
 		app.appendLog(fmt.Sprintf(T("info_proxy_saved"), manual))
@@ -2070,7 +2071,7 @@ func (app *GUIApp) view(c *ui.Context) {
 			app.startOperation(app.handleAuto)
 		}
 	})
-	if !app.settingsOpen && app.settingsDirty && !app.settingsAsk {
+	if !app.settingsOpen && (app.proxyDirty || app.speedLimitDirty) && !app.settingsAsk {
 		app.settingsAsk = true
 		go func() {
 			res, err := mygo.Dialog.Message(mygo.MessageOptions{
@@ -2085,7 +2086,7 @@ func (app *GUIApp) view(c *ui.Context) {
 			app.postTask(func() {
 				app.settingsAsk = false
 				if err == nil && res.Button == 0 {
-					app.settingsDirty = false
+					app.proxyDirty, app.speedLimitDirty = false, false
 					return
 				}
 				app.settingsOpen = true
@@ -2277,18 +2278,18 @@ func (app *GUIApp) view(c *ui.Context) {
 						for i, opt := range modeOptions {
 							if opt == modeLabel {
 								app.proxyMode = proxyModes[i]
-								app.settingsDirty = true
+								app.proxyDirty = true
 							}
 						}
 					})
 				})
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, T("lbl_proxy")).FontSize(12).TextColor(t.TextMuted)
-					input := ui.TextInput(c, &app.proxyInput).Grow(1).Placeholder(T("proxy_placeholder")).OnChange(func() { app.settingsDirty = true })
+					input := ui.TextInput(c, &app.proxyInput).Grow(1).Placeholder(T("proxy_placeholder")).OnChange(func() { app.proxyDirty = true })
 					if app.proxyMode != "manual" {
 						input.Disabled(true)
 					}
-					if ui.Button(c, T("btn_save")).Disabled(app.proxyMode != "manual").Clicked() {
+					if ui.Button(c, T("btn_save")).Clicked() {
 						app.saveProxy()
 					}
 				})
@@ -2301,7 +2302,7 @@ func (app *GUIApp) view(c *ui.Context) {
 				})
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, T("lbl_speed_limit")).FontSize(12).TextColor(t.TextMuted)
-					ui.TextInput(c, &app.speedLimitInput).Width(140).Placeholder(T("speed_limit_placeholder")).OnChange(func() { app.settingsDirty = true })
+					ui.TextInput(c, &app.speedLimitInput).Width(140).Placeholder(T("speed_limit_placeholder")).OnChange(func() { app.speedLimitDirty = true })
 					if ui.Button(c, T("btn_save")).Clicked() {
 						app.saveSpeedLimit()
 					}

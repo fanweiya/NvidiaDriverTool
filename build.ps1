@@ -7,6 +7,10 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
+if ($Upload -and (-not $env:AWS_ACCESS_KEY_ID -or -not $env:AWS_SECRET_ACCESS_KEY)) {
+    throw '上传前必须设置 AWS_ACCESS_KEY_ID 与 AWS_SECRET_ACCESS_KEY'
+}
+
 $candidates = @(
     (Join-Path $env:USERPROFILE 'sdk\go\bin'),
     (Join-Path $env:USERPROFILE 'go\bin'),
@@ -22,7 +26,6 @@ foreach ($dir in $candidates) {
 if (-not $env:MYGO_UPDATER_PRIVATE_KEY) {
     $keyCandidates = @(
         'C:\workspace\fanweiya相关\mygo-update-keys\mygo-update.key',
-        'C:\workspace\fanweiya相关\snapbridge-keys\mygo-update.key',
         (Join-Path $env:APPDATA 'mygo\update-keys\mygo-update.key')
     )
     foreach ($cand in $keyCandidates) {
@@ -33,13 +36,10 @@ if (-not $env:MYGO_UPDATER_PRIVATE_KEY) {
     }
 }
 
-if (-not $env:AWS_ACCESS_KEY_ID) {
-    $env:AWS_ACCESS_KEY_ID = '59b0703c210b3deab1766050b2ec05f4'
+if ($Upload -and -not $env:MYGO_UPDATER_PRIVATE_KEY) {
+    throw '上传前必须提供更新签名私钥'
 }
-if (-not $env:AWS_SECRET_ACCESS_KEY) {
-    $env:AWS_SECRET_ACCESS_KEY = '6d8496aef904d64791129eeb4e45c5d0e9886afa4abaf80f6fb061a8e820d45c'
-}
-if (-not $env:AWS_REGION) {
+if ($Upload -and -not $env:AWS_REGION) {
     $env:AWS_REGION = 'auto'
 }
 
@@ -48,36 +48,48 @@ if ($Upload) {
     $buildArgs += '-upload'
 }
 
-& mygo @buildArgs
-if ($LASTEXITCODE -ne 0) {
-    throw "mygo build 失败，退出码 $LASTEXITCODE"
+# 正式构建由 mygo 根据当前配置生成 PE 图标与版本资源。
+$legacyResource = Join-Path $PSScriptRoot 'version.syso'
+$savedResource = $null
+if (Test-Path -LiteralPath $legacyResource -PathType Leaf) {
+    $buildDir = Join-Path $PSScriptRoot 'build'
+    New-Item -Path $buildDir -ItemType Directory -Force | Out-Null
+    $savedResource = Join-Path $buildDir (".local-version-$([guid]::NewGuid()).syso")
+    Move-Item -LiteralPath $legacyResource -Destination $savedResource
+}
+try {
+    & mygo @buildArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "mygo build 失败，退出码 $LASTEXITCODE"
+    }
+} finally {
+    if ($savedResource) {
+        Move-Item -LiteralPath $savedResource -Destination $legacyResource
+    }
 }
 
-# 复制一份主可执行文件到根目录，提供免安装单文件执行入口；缺失时立即报错终止
+# 复制一份主可执行文件到根目录，供用户直接运行。
 $builtExe = 'build\windows-amd64\NvidiaDriverTool.exe'
-if (-not (Test-Path $builtExe)) {
-    throw "主可执行文件缺失: $builtExe（mygo build 未产出预期产物）"
+if (-not (Test-Path -LiteralPath $builtExe)) {
+    throw "主可执行文件缺失: $builtExe"
 }
-Copy-Item -Path $builtExe -Destination '.\NvidiaDriverTool.exe' -Force
+Copy-Item -LiteralPath $builtExe -Destination '.\NvidiaDriverTool.exe' -Force
 
-# 打包免安装便携版 zip 压缩包
+# 打包免安装便携版 ZIP。
 $mygoConfig = Get-Content 'mygo.json' -Raw | ConvertFrom-Json
 $ver = $mygoConfig.version
 $portableZipName = "nvidiadrivertool-$ver-windows-amd64-portable.zip"
 $portableZipPath = "build\windows-amd64\$portableZipName"
-
-# 每次构建无条件先删旧包，避免打包或上传失败时残留上次构建的 zip
-if (Test-Path $portableZipPath) {
-    Remove-Item $portableZipPath -Force
+if (Test-Path -LiteralPath $portableZipPath) {
+    Remove-Item -LiteralPath $portableZipPath -Force
 }
-Compress-Archive -Path $builtExe -DestinationPath $portableZipPath
+Compress-Archive -LiteralPath $builtExe -DestinationPath $portableZipPath
 Write-Host "已生成免安装便携版: $portableZipPath"
 
-# 上传便携版压缩包到 R2 对象存储
 if ($Upload) {
-    Write-Host "正在上传免安装便携版至 Cloudflare R2..."
+    Write-Host '正在上传免安装便携版至 Cloudflare R2...'
     $uploader = 'C:\workspace\fanweiya相关\upload_r2.py'
-    if (-not (Test-Path $uploader)) {
+    if (-not (Test-Path -LiteralPath $uploader)) {
         throw "上传脚本缺失: $uploader"
     }
     & python $uploader $portableZipPath "nvidiadrivertool/$portableZipName" 'application/zip'
