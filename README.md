@@ -113,8 +113,8 @@
 # 1. 查询本机显卡驱动状态与官方最新可用版本（仅查询输出，不触发下载）
 .\NvidiaDriverTool.exe --cli
 
-# 2. 为非本机显卡跨机拉取指定型号的官方驱动（如为 RTX 4000 Ada 工控机准备离线包）
-.\NvidiaDriverTool.exe --gpu "RTX 4000 Ada"
+# 2. 为 RTX 4000 Ada 工控机下载官方驱动安装包
+.\NvidiaDriverTool.exe --gpu "RTX 4000 Ada" --download-only
 
 # 3. 生产无人值守模式：自动探测、自动拉取并静默执行 -clean 清洁安装
 .\NvidiaDriverTool.exe --auto --silent
@@ -135,6 +135,7 @@
 |--------|--------|------|
 | `--cli` | `false` | 启用无窗口命令行输出模式 |
 | `--auto` | `false` | 启用全流程全自动流水线（自动检测、拉取与部署） |
+| `--download-only` | `false` | 下载官方安装包，可与 `--gpu` 一起使用。下载完成后退出 |
 | `--silent` | `false` | 驱动安装包携带静默安装参数后台执行 |
 | `--gpu "<型号>"` | `""` | 手动指定目标显卡名称，跳过本地硬件探测 |
 | `--tdr-only` | `false` | 仅执行显卡超时恢复 (TDR) 稳态配置并退出 |
@@ -246,7 +247,7 @@ D:\NvidiaDriverTool/
 ## 许可证与维护
 
 - **开发维护**：fanweiya
-- **版本标识**：v1.0.1 Stable
+- **版本标识**：v1.0.3 Stable
 - **许可证**：[MIT](LICENSE)，版权归属上海睿钰生物科技有限公司
 - **商标声明**：NVIDIA、GeForce、Quadro、Tesla 等名称与标志归 NVIDIA Corporation 所有，不在本许可证的授权范围内；`app.ico` 仅用于标识本工具部署的官方驱动来源。
 
@@ -256,7 +257,7 @@ D:\NvidiaDriverTool/
 
 1. **更新机制与有效渠道**：
    - 自动更新功能仅对 `build.ps1`（使用 `mygo build`）产出的可执行文件有效，该构建流程会注入更新元数据端点与签名公钥。
-   - 纯 `go build` 构建产物（包括 CI 工作流与 GitHub Releases 发布的压缩包）未注入更新端点与公钥，在界面中点击「检查软件更新」会提示无法更新，属于预期表现。
+   - GitHub Releases 中名称带版本号的 `-portable.zip` 为可检查更新的便携包。工作流生成的 `NvidiaDriverTool-win64.zip` 用于独立运行。
    - 官方发布的更新包以 `build.ps1 -Upload` 上传至 Cloudflare R2 的通道为准。
 
 2. **后台网络行为披露**：

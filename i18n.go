@@ -423,8 +423,9 @@ var zhStrings = map[string]string{
 	"info_open_folder": "[SAVE] 驱动存储目录: %s （已下载文件在此目录中）",
 
 	// CLI
-	"cli_banner_title": "NVIDIA 官方驱动下载与部署工具 v" + appVersion,
-	"cli_no_auto_hint": "\n提示: 添加 --auto 参数可自动下载并安装此驱动。",
+	"cli_banner_title":           "NVIDIA 官方驱动下载与部署工具 v" + appVersion,
+	"cli_no_auto_hint":           "\n添加 --download-only 下载驱动，或添加 --auto 下载并安装。",
+	"cli_download_only_conflict": "--download-only 不可与 --auto、--tdr-only、--tdr-restore、--silent 或 --selftest 同时使用。",
 
 	"single_instance_title":  "程序已在运行",
 	"single_instance_body":   "NVIDIA 驱动工具已经打开，请切换到已运行的窗口。",
@@ -684,8 +685,9 @@ var enStrings = map[string]string{
 	// Open folder hint after download
 	"info_open_folder": "[SAVE] Saved to folder: %s (downloaded file is in this directory)",
 
-	"cli_banner_title": "NVIDIA Official Driver Downloader & Deployer v" + appVersion,
-	"cli_no_auto_hint": "\nRun with '--auto' to download and install this driver automatically.",
+	"cli_banner_title":           "NVIDIA Official Driver Downloader & Deployer v" + appVersion,
+	"cli_no_auto_hint":           "\nUse --download-only to download the driver, or --auto to download and install it.",
+	"cli_download_only_conflict": "--download-only cannot be combined with --auto, --tdr-only, --tdr-restore, --silent, or --selftest.",
 
 	"single_instance_title":  "Already running",
 	"single_instance_body":   "NVIDIA Driver Tool is already open. Switch to its window.",

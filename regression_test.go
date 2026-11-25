@@ -210,7 +210,7 @@ func TestTDRBackupFailureAbortsModification(t *testing.T) {
 
 func TestRunCLIReturnsErrorOnFailure(t *testing.T) {
 	// Querying a non-existent GPU model must return a non-nil error
-	err := runCLI(false, false, "NonexistentNvidiaDevice_XYZ_12345")
+	err := runCLI(false, false, "NonexistentNvidiaDevice_XYZ_12345", false)
 	if err == nil {
 		t.Fatal("expected runCLI to return error for invalid GPU, got nil")
 	}

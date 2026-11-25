@@ -31,6 +31,7 @@ func isCLIMode() bool {
 		lower := strings.ToLower(arg)
 		if strings.Contains(lower, "cli") ||
 			strings.Contains(lower, "auto") ||
+			strings.Contains(lower, "download-only") ||
 			strings.Contains(lower, "tdr") ||
 			strings.Contains(lower, "gpu") ||
 			strings.Contains(lower, "selftest") ||
@@ -80,6 +81,7 @@ func main() {
 	tdrOnly := flag.Bool("tdr-only", false, "Apply TDR 15s registry tweaks and exit")
 	tdrRestore := flag.Bool("tdr-restore", false, "Restore original TDR registry values from backup and exit")
 	autoMode := flag.Bool("auto", false, "Fully automated detect, query, download, and install")
+	downloadOnly := flag.Bool("download-only", false, "Download the official driver without installing it")
 	silentInstall := flag.Bool("silent", false, "Execute driver installer silently")
 	customGPU := flag.String("gpu", "", "Manually specify target GPU model (e.g. 'RTX 4000 Ada')")
 	lang := flag.String("lang", "", "UI language: zh or en (defaults to the Windows display language)")
@@ -89,6 +91,10 @@ func main() {
 	// 语言优先级：命令行指定 > 用户已保存的选择 > 系统界面语言。
 	chosen := resolveLang(*lang, LoadLangPref(), systemUILang())
 	SetLang(chosen)
+	if *downloadOnly && (*autoMode || *tdrOnly || *tdrRestore || *silentInstall || *selfTest) {
+		fmt.Fprintln(os.Stderr, T("cli_download_only_conflict"))
+		os.Exit(2)
+	}
 	if *lang == "en" || *lang == "zh" {
 		SaveLangPref(chosen)
 	}
@@ -126,8 +132,8 @@ func main() {
 		os.Exit(0)
 	}
 
-	if *cliMode || *autoMode || *customGPU != "" {
-		if err := runCLI(*autoMode, *silentInstall, *customGPU); err != nil {
+	if *cliMode || *autoMode || *downloadOnly || *customGPU != "" {
+		if err := runCLI(*autoMode, *silentInstall, *customGPU, *downloadOnly); err != nil {
 			os.Exit(1)
 		}
 		return
@@ -151,7 +157,7 @@ func runSelfTest() {
 	fmt.Printf("[SELFTEST] i18n keys: zh=%d en=%d\n", len(zhStrings), len(enStrings))
 }
 
-func runCLI(auto bool, silent bool, manualGPU string) error {
+func runCLI(auto bool, silent bool, manualGPU string, downloadOnly bool) error {
 	fmt.Println("=========================================================")
 	fmt.Println("  " + T("cli_banner_title"))
 	fmt.Println(T("log_copyright"))
@@ -207,7 +213,7 @@ func runCLI(auto bool, silent bool, manualGPU string) error {
 	fmt.Printf("Release Date:    %s\n", driver.ReleaseDate)
 	fmt.Printf("Official URL:    %s\n", driver.DownloadURL)
 
-	if !auto {
+	if !auto && !downloadOnly {
 		fmt.Println(T("cli_no_auto_hint"))
 		return nil
 	}
@@ -231,6 +237,9 @@ func runCLI(auto bool, silent bool, manualGPU string) error {
 	fmt.Printf("Downloaded file: %s\n", savedFile)
 	if hash, err := computeFileSHA256(savedFile); err == nil {
 		fmt.Printf("SHA-256:         %s\n", hash)
+	}
+	if !auto {
+		return nil
 	}
 
 	// 4. Apply TDR

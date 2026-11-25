@@ -28,3 +28,6 @@ NvidiaDriverTool.exe~
 # root *.png are ignored except app icon
 /*.png
 !/app_icon_32.png
+
+# 构建上传日志
+build-upload.log
