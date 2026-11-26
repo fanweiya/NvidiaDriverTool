@@ -2103,6 +2103,7 @@ func (app *GUIApp) view(c *ui.Context) {
 			app.postTask(func() {
 				app.settingsAsk = false
 				if err == nil && res.Button == 0 {
+					app.restoreSettingsInputs()
 					app.proxyDirty, app.speedLimitDirty = false, false
 					return
 				}
