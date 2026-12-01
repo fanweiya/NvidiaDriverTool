@@ -115,7 +115,10 @@ func (app *GUIApp) requestConfirmation(request confirmationRequest) int {
 func (app *GUIApp) resolveConfirmation(result int) {
 	request := app.nui.confirm
 	if request == nil {
-		panic("nui: 确认框没有待处理请求")
+		// 幂等：无待处理请求时直接返回。同帧内 OnClose 与按钮 OnClick
+		// 可能先后各触发一次 resolve，第二次必须无副作用而非 panic
+		// （handlePanic 会 os.Exit(1)，panic 即整个应用退出）。
+		return
 	}
 	app.nui.confirmOpen = false
 	app.nui.confirm = nil
