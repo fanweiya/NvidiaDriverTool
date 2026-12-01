@@ -1,7 +1,7 @@
 {
   "name": "NvidiaDriverTool",
   "identifier": "com.fanweiya.nvidiadrivertool",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "icon": "resources/icon.png",
   "resourcesExclude": ["icon.png"],
   "updates": {
