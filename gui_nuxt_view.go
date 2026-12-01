@@ -319,7 +319,12 @@ func (app *GUIApp) renderLogsTab(c *ui.Context, t nui.Theme) {
 					case "error":
 						app.logLevel = 2
 					default:
-						panic("nui: 未知日志级别")
+						// 选项值只来自固定 SetOptions 列表，理论不可达；
+						// 兜底回退到「全部」并记日志，不 panic 退出应用。
+						bad := app.nui.logLevelValue
+						app.nui.logLevelValue = "all"
+						app.logLevel = 0
+						app.appendLog("未知日志级别 " + bad + "，已回退为全部")
 					}
 				},
 			}).Width(190)
@@ -386,6 +391,9 @@ func (app *GUIApp) renderFooter(c *ui.Context, t nui.Theme) {
 		nui.Tooltip(c.Key("open-about-tooltip"), t, aboutButton, T("btn_about"), nui.TooltipOptions{})
 		nui.Select(c.Key("language-select"), t, &app.nui.languageValue, &app.nui.languageSelect, nui.SelectOptions{
 			Label: T("lbl_lang"), Leading: lucide.Languages(),
+			// busy（下载/安装）期间 switchLanguage 会拒绝切换；禁用选择器，
+			// 避免绑定值已变而界面语言未变、两者长期脱钩（#675）。
+			Disabled: app.busy.Load(),
 			OnChange: func() {
 				switch Lang(app.nui.languageValue) {
 				case LangZH:
@@ -393,7 +401,11 @@ func (app *GUIApp) renderFooter(c *ui.Context, t nui.Theme) {
 				case LangEN:
 					app.switchLanguage(LangEN)
 				default:
-					panic("nui: 未知界面语言")
+					// 选项值只来自固定 SetOptions 列表，理论不可达；
+					// 兜底复位为当前实际语言并记日志，不 panic 退出应用。
+					bad := app.nui.languageValue
+					app.refreshNuxtOptions()
+					app.appendLog("未知界面语言 " + bad + "，已复位为当前语言")
 				}
 			},
 		}).Width(150)

@@ -1441,6 +1441,10 @@ func (app *GUIApp) relocalize() {
 // switchLanguage 切换界面语言，刷新界面文案与日志。
 func (app *GUIApp) switchLanguage(tag Lang) {
 	if app.busy.Load() {
+		// busy 时拒绝切换；同时把选择器绑定值从 currentLang 回写，
+		// 防止 languageValue 与实际界面语言脱钩（#675；页脚 Select
+		// 在 busy 时已 Disabled，此处为兜底）。
+		app.refreshNuxtOptions()
 		return
 	}
 	want := int32(0)
