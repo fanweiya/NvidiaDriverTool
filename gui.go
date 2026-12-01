@@ -53,7 +53,7 @@ var appIconPNG []byte
 // 一切展示用版本字符串都由它拼接，禁止再散落硬编码。发布时须与 mygo.json
 // 的 version、version.rc 的 FILEVERSION 同步改动，三者一致性由
 // version_consistency_test.go 锁定。
-const appVersion = "1.0.3"
+const appVersion = "1.0.4"
 
 // installerLogDir 是 NVIDIA 安装程序写入详细日志的目录。
 const installerLogDir = `C:\ProgramData\NVIDIA Corporation\NVIDIA Installer2`
@@ -84,6 +84,7 @@ const (
 
 // logLine 是日志区的一行，token 决定它在当前主题下的颜色。
 type logLine struct {
+	id    uint64
 	at    time.Time
 	text  string
 	token uint32
@@ -94,6 +95,7 @@ type logLine struct {
 // 通过 postTask 编组；业务状态由互斥锁或原子量保护。
 type GUIApp struct {
 	win *mygo.Window
+	nui nuxtUIState
 
 	// 界面状态
 	gpuName, gpuDriver, gpuStatus   string
@@ -121,6 +123,7 @@ type GUIApp struct {
 	lastOp                          func()
 	logFile                         *os.File
 	logMu                           sync.Mutex
+	logSeq                          atomic.Uint64
 	downloadDir                     string
 	settingsOpen                    bool
 	aboutOpen                       bool
@@ -233,24 +236,6 @@ func indexOfStr(s, sub string) int {
 		}
 	}
 	return -1
-}
-
-// uiColor 把语义色 token 映射成当前主题下的颜色。
-func uiColor(token uint32, t *ui.Theme) ui.Color {
-	switch token {
-	case colError:
-		return t.Danger
-	case colWarn:
-		return t.Warning
-	case colOK, colStepDone:
-		return t.Success
-	case colURL, colStepActive:
-		return t.Accent
-	case colStepPending:
-		return t.TextMuted
-	default:
-		return t.Text
-	}
 }
 
 func stepIndex(name string) int {
@@ -394,6 +379,7 @@ func (app *GUIApp) setProgress(percent int) {
 // appendLog 追加一行日志：界面带时间戳与级别，同时写入日志文件。
 func (app *GUIApp) appendLog(msg string) {
 	now := time.Now()
+	id := app.logSeq.Add(1)
 	token := logColor(msg)
 	level := 0
 	switch token {
@@ -404,7 +390,7 @@ func (app *GUIApp) appendLog(msg string) {
 	}
 	fmt.Println(msg)
 	app.postTask(func() {
-		app.logLines = append(app.logLines, logLine{at: now, text: msg, token: token, level: level})
+		app.logLines = append(app.logLines, logLine{id: id, at: now, text: msg, token: token, level: level})
 		if len(app.logLines) > 2000 {
 			app.logLines = app.logLines[len(app.logLines)-1000:]
 		}
@@ -630,20 +616,16 @@ func (app *GUIApp) confirmThenClose() {
 		return
 	}
 	if downloading {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{
-			Parent:        app.win,
-			Type:          mygo.MessageWarning,
-			Title:         T("popup_close_title"),
-			Message:       T("popup_close_download"),
-			Buttons:       []string{T("btn_bg_continue"), T("btn_cancel_quit"), T("btn_back")},
-			DefaultButton: 2,
-			CancelButton:  2,
+		choice := app.requestConfirmation(confirmationRequest{
+			title:          T("popup_close_title"),
+			message:        T("popup_close_download"),
+			primaryLabel:   T("btn_cancel_quit"),
+			cancelLabel:    T("btn_back"),
+			secondaryLabel: T("btn_bg_continue"),
+			danger:         true,
 		})
-		if err != nil {
-			return
-		}
-		switch res.Button {
-		case 0:
+		switch choice {
+		case confirmSecondary:
 			app.postTask(func() {
 				if app.win == nil {
 					return
@@ -654,7 +636,7 @@ func (app *GUIApp) confirmThenClose() {
 				}
 				app.win.Minimize()
 			})
-		case 1:
+		case confirmPrimary:
 			if ctrl := app.downloadControl.Load(); ctrl != nil {
 				ctrl.Abort()
 			}
@@ -666,16 +648,14 @@ func (app *GUIApp) confirmThenClose() {
 		}
 		return
 	}
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:        app.win,
-		Type:          mygo.MessageWarning,
-		Title:         T("popup_close_title"),
-		Message:       T("popup_close_install"),
-		Buttons:       []string{T("btn_confirm"), T("btn_cancel")},
-		DefaultButton: 1,
-		CancelButton:  1,
+	choice := app.requestConfirmation(confirmationRequest{
+		title:        T("popup_close_title"),
+		message:      T("popup_close_install"),
+		primaryLabel: T("btn_confirm"),
+		cancelLabel:  T("btn_cancel"),
+		danger:       true,
 	})
-	if err == nil && res.Button == 0 {
+	if choice == confirmPrimary {
 		app.postTask(func() {
 			if app.win != nil {
 				app.win.Destroy()
@@ -694,23 +674,23 @@ func (app *GUIApp) closeSettings() {
 		return
 	}
 	app.settingsAsk = true
+	app.settingsOpen = false
 	go func() {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{
-			Parent:        app.win,
-			Type:          mygo.MessageWarning,
-			Title:         T("popup_settings_dirty_title"),
-			Message:       T("popup_settings_dirty_body"),
-			Buttons:       []string{T("btn_discard"), T("btn_back")},
-			DefaultButton: 1,
-			CancelButton:  1,
+		choice := app.requestConfirmation(confirmationRequest{
+			title:        T("popup_settings_dirty_title"),
+			message:      T("popup_settings_dirty_body"),
+			primaryLabel: T("btn_discard"),
+			cancelLabel:  T("btn_back"),
+			danger:       true,
 		})
 		app.postTask(func() {
 			app.settingsAsk = false
-			if err == nil && res.Button == 0 {
+			if choice == confirmPrimary {
 				app.restoreSettingsInputs()
 				app.proxyDirty, app.speedLimitDirty = false, false
-				app.settingsOpen = false
+				return
 			}
+			app.settingsOpen = true
 		})
 	}()
 }
@@ -930,30 +910,25 @@ func (app *GUIApp) filteredLogs() []logLine {
 
 // confirm 展示是/否确认框，默认按钮为取消。
 func (app *GUIApp) confirm(title, message string) bool {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:        app.win,
-		Type:          mygo.MessageWarning,
-		Title:         title,
-		Message:       message,
-		Buttons:       []string{T("btn_confirm"), T("btn_cancel")},
-		DefaultButton: 1,
-		CancelButton:  1,
-	})
-	return err == nil && res.Button == 0
+	return app.requestConfirmation(confirmationRequest{
+		title:        title,
+		message:      message,
+		primaryLabel: T("btn_confirm"),
+		cancelLabel:  T("btn_cancel"),
+		danger:       true,
+	}) == confirmPrimary
 }
 
 // promptRestart 询问是否立即重启使驱动生效。
 func (app *GUIApp) promptRestart() {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:        app.win,
-		Type:          mygo.MessageQuestion,
-		Title:         T("popup_restart_title"),
-		Message:       T("popup_restart_body"),
-		Buttons:       []string{T("btn_restart_now"), T("btn_later")},
-		DefaultButton: 1,
-		CancelButton:  1,
+	choice := app.requestConfirmation(confirmationRequest{
+		title:        T("popup_restart_title"),
+		message:      T("popup_restart_body"),
+		primaryLabel: T("btn_restart_now"),
+		cancelLabel:  T("btn_later"),
+		danger:       true,
 	})
-	if err != nil || res.Button != 0 {
+	if choice != confirmPrimary {
 		return
 	}
 	if err := exec.Command("shutdown", "/r", "/t", "5").Start(); err != nil {
@@ -1069,7 +1044,13 @@ func (app *GUIApp) updateTrayTip() {
 
 // openDownloadDir 打开下载目录。
 func (app *GUIApp) openDownloadDir() {
-	_ = mygo.Shell.OpenPath(defaultDownloadDir())
+	app.openPath(defaultDownloadDir())
+}
+
+func (app *GUIApp) openPath(path string) {
+	if err := mygo.Shell.OpenPath(path); err != nil {
+		app.appendLog(fmt.Sprintf(T("err_open_path"), path, err))
+	}
 }
 func (app *GUIApp) setTitle(suffix string) {
 	app.postTask(func() {
@@ -1477,6 +1458,7 @@ func (app *GUIApp) switchLanguage(tag Lang) {
 		mygo.App.SetLocale("zh-Hans")
 	}
 	app.lastError = ""
+	app.refreshNuxtOptions()
 	app.relocalize()
 	app.clearLog()
 	app.printLogBanner()
@@ -1967,16 +1949,13 @@ func (app *GUIApp) confirmAutoDeploy() bool {
 		cleanState = T("txt_yes")
 	}
 	message := fmt.Sprintf(T("popup_preflight_body"), current, target, cleanState)
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:        app.win,
-		Type:          mygo.MessageWarning,
-		Title:         T("popup_preflight_title"),
-		Message:       message,
-		Buttons:       []string{T("btn_confirm"), T("btn_cancel")},
-		DefaultButton: 1,
-		CancelButton:  1,
-	})
-	return err == nil && res.Button == 0
+	return app.requestConfirmation(confirmationRequest{
+		title:        T("popup_preflight_title"),
+		message:      message,
+		primaryLabel: T("btn_confirm"),
+		cancelLabel:  T("btn_cancel"),
+		danger:       true,
+	}) == confirmPrimary
 }
 
 func (app *GUIApp) confirmBusyProcesses() bool {
@@ -1986,16 +1965,13 @@ func (app *GUIApp) confirmBusyProcesses() bool {
 	}
 	app.appendLog(fmt.Sprintf(T("warn_busy_procs"), strings.Join(procs, ", ")))
 	message := fmt.Sprintf(T("popup_busy_body"), strings.Join(procs, "\r\n"))
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:        app.win,
-		Type:          mygo.MessageWarning,
-		Title:         T("popup_busy_title"),
-		Message:       message,
-		Buttons:       []string{T("btn_confirm"), T("btn_cancel")},
-		DefaultButton: 1,
-		CancelButton:  1,
-	})
-	return err == nil && res.Button == 0
+	return app.requestConfirmation(confirmationRequest{
+		title:        T("popup_busy_title"),
+		message:      message,
+		primaryLabel: T("btn_confirm"),
+		cancelLabel:  T("btn_cancel"),
+		danger:       true,
+	}) == confirmPrimary
 }
 
 func (app *GUIApp) warnBusyProcesses() {
@@ -2022,31 +1998,22 @@ func (app *GUIApp) matchedDriverVer() string {
 }
 
 func (app *GUIApp) promptManualDownload() {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:        app.win,
-		Type:          mygo.MessageQuestion,
-		Title:         T("popup_manual_title"),
-		Message:       T("popup_manual_body"),
-		Buttons:       []string{T("btn_confirm"), T("btn_cancel")},
-		DefaultButton: 1,
-		CancelButton:  1,
+	choice := app.requestConfirmation(confirmationRequest{
+		title:        T("popup_manual_title"),
+		message:      T("popup_manual_body"),
+		primaryLabel: T("btn_confirm"),
+		cancelLabel:  T("btn_cancel"),
 	})
-	if err == nil && res.Button == 0 {
-		_ = mygo.Shell.OpenExternal(nvidiaManualPage)
+	if choice == confirmPrimary {
+		if err := mygo.Shell.OpenExternal(nvidiaManualPage); err != nil {
+			app.appendLog(fmt.Sprintf(T("err_open_url"), err))
+		}
 	}
 }
 
 // ---------------------------------------------------------------------------
 // 界面
 // ---------------------------------------------------------------------------
-
-// infoRow 画一行「标签: 值」，值可选中复制。
-// infoField 渲染一行「标签 + 值」，用 Field 建立标签与控制的可访问关联。
-func (app *GUIApp) infoField(c *ui.Context, label, value string, color ui.Color) {
-	ui.Field(c, label, func() {
-		ui.Text(c, value).TextColor(color).FontSize(13).SingleLine().Tooltip(value).Selectable()
-	})
-}
 
 // stepSegmentProgress 计算每个 25% 阶段相对填充比例（0.0 到 1.0）。
 func stepSegmentProgress(overall float64, stepIdx int) float64 {
@@ -2075,373 +2042,6 @@ func (app *GUIApp) segmentFill(idx int) float64 {
 	return 0
 }
 
-// view 是 mygo 的声明式界面：每帧从状态构建控件，静态标签每次都调用 T()，
-// 所以语言切换后无需逐个控件刷新。
-func (app *GUIApp) view(c *ui.Context) {
-	t := c.Theme()
-	c.OnShortcut(ui.Cmd, ui.KeyL, func() { app.clearLog() })
-	c.OnShortcut(ui.Cmd, ui.KeyF, func() {
-		app.postTask(func() { app.focusSearch = true })
-	})
-	c.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
-		if !app.busy.Load() {
-			app.startOperation(app.handleAuto)
-		}
-	})
-	if !app.settingsOpen && (app.proxyDirty || app.speedLimitDirty) && !app.settingsAsk {
-		app.settingsAsk = true
-		go func() {
-			res, err := mygo.Dialog.Message(mygo.MessageOptions{
-				Parent:        app.win,
-				Type:          mygo.MessageWarning,
-				Title:         T("popup_settings_dirty_title"),
-				Message:       T("popup_settings_dirty_body"),
-				Buttons:       []string{T("btn_discard"), T("btn_back")},
-				DefaultButton: 1,
-				CancelButton:  1,
-			})
-			app.postTask(func() {
-				app.settingsAsk = false
-				if err == nil && res.Button == 0 {
-					app.restoreSettingsInputs()
-					app.proxyDirty, app.speedLimitDirty = false, false
-					return
-				}
-				app.settingsOpen = true
-			})
-		}()
-	}
-	ui.Column(c).Fill().Padding(16).Gap(10).Children(func() {
-		verdict := t.TextMuted
-		if app.gpuDetected {
-			if app.gpuNeedsUpgrade {
-				verdict = t.Danger
-			} else {
-				verdict = t.Success
-			}
-		}
-		ui.Fieldset(c, T("group_local"), func() {
-			ui.Form(c, func() {
-				app.infoField(c, T("lbl_gpu_model"), app.gpuName, t.Text)
-				app.infoField(c, T("lbl_gpu_driver"), app.gpuDriver, t.Text)
-				app.infoField(c, T("lbl_gpu_baseline"), app.gpuStatus, verdict)
-			})
-		}).Shrink(0).Background(t.Surface).Border(1, t.Border).Radius(8).Padding(10)
-
-		ui.Fieldset(c, T("group_match"), func() {
-			ui.Form(c, func() {
-				app.infoField(c, T("lbl_match_model"), app.matchModel, t.Text)
-				app.infoField(c, T("lbl_match_ver"), app.matchVer, t.Accent)
-				app.infoField(c, T("lbl_match_size"), app.matchSize, t.Text)
-			})
-		}).Shrink(0).Background(t.Surface).Border(1, t.Border).Radius(8).Padding(10)
-
-		ui.Fieldset(c, T("group_options"), func() {
-			ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-				clean := app.cleanInstall.Load()
-				ui.Checkbox(c, &clean, T("chk_clean")).OnChange(func() { app.cleanInstall.Store(clean) })
-				tdr := app.tdrEnabled.Load()
-				ui.Checkbox(c, &tdr, T("chk_tdr")).OnChange(func() { app.tdrEnabled.Store(tdr) })
-			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c, T("btn_stab")).Disabled(!app.controlsEnabled || app.busy.Load()).Clicked() {
-					app.startOperation(app.handleStability)
-				}
-				if ui.Button(c, T("btn_tdr_restore")).
-					Disabled(!app.tdrRestoreReady || app.busy.Load()).Clicked() {
-					app.startOperation(app.handleRestoreTDR)
-				}
-				ui.Text(c, app.tdrState).Grow(1).TextColor(t.TextMuted).FontSize(12).SingleLine()
-			})
-		}).Shrink(0).Background(t.Surface).Border(1, t.Border).Radius(8).Padding(10).Gap(6)
-
-		if app.lastError != "" {
-			ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, app.lastError).Grow(1).FontSize(12).TextColor(t.Danger).
-					SingleLine().Tooltip(app.lastError)
-				if ui.Button(c, T("btn_retry")).Clicked() {
-					app.retryLast()
-				}
-				if ui.Button(c, T("btn_dismiss")).Clicked() {
-					app.dismissError()
-				}
-			})
-		}
-
-		app.mu.Lock()
-		hasGPU := app.detectedGPU != nil
-		hasDriver := app.driverInfo != nil
-		app.mu.Unlock()
-		ui.Row(c).Shrink(0).Gap(8).Children(func() {
-			ops := []func(){app.handleDetect, app.handleQuery, app.handleDownload, app.handleInstall}
-			blockedBy := []bool{false, !hasGPU, !hasDriver, false}
-			tips := []string{"", T("prereq_need_detect"), T("prereq_need_query"), ""}
-			keys := []string{"btn_step_detect", "btn_step_query", "btn_step_download", "btn_step_install"}
-			for i := 0; i < 4; i++ {
-				idx := i
-				state := app.stepStateOf(idx)
-				label := stepGlyph(state) + T(keys[idx])
-				if state == stepActive {
-					if pct := app.stepPctOf(idx); pct > 0 {
-						label += fmt.Sprintf(" %d%%", pct)
-					}
-				}
-				col := uiColor(app.stepColor(idx), t)
-				blocked := blockedBy[idx]
-				tip := tips[idx]
-				if tip == "" {
-					tip = app.stepBaseOf(idx)
-				}
-				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					if ui.Button(c, label).Grow(1).Shrink(0).TextColor(col).
-						Tooltip(tip).
-						Disabled(!app.controlsEnabled || app.busy.Load() || blocked).Clicked() {
-						app.startOperation(ops[idx])
-					}
-					ui.Progress(c, app.segmentFill(idx)).Height(8).Shrink(0).Label(T(keys[idx]))
-				})
-			}
-		})
-
-		ui.Row(c).Shrink(0).Gap(8).Children(func() {
-			if ui.PrimaryButton(c, T("btn_auto")).Grow(1).Shrink(0).
-				Disabled(!app.controlsEnabled || app.busy.Load()).Clicked() {
-				app.startOperation(app.handleAuto)
-			}
-			if app.downloadControl.Load() != nil {
-				if ui.Button(c, T("btn_cancel_op")).Clicked() {
-					app.cancelDownload()
-				}
-			} else if app.installPhase.Load() {
-				ui.Button(c, T("btn_cancel_op")).Disabled(true).Tooltip(T("cancel_install_hint"))
-			}
-			if app.pauseVisible {
-				if ui.Button(c, app.pauseLabel).Clicked() {
-					app.togglePauseDownload()
-				}
-			}
-		})
-
-		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			sf := ui.SearchField(c, &app.logSearch).Grow(1).Placeholder(T("log_search_placeholder"))
-			if app.focusSearch {
-				sf.Focus()
-				app.focusSearch = false
-			}
-			lvlOptions := []string{T("log_level_all"), T("log_level_warn"), T("log_level_error")}
-			lvl := lvlOptions[app.logLevel]
-			ui.Select(c, &lvl, lvlOptions).Width(140).Label(T("log_level_label")).OnChange(func() {
-				for i, opt := range lvlOptions {
-					if opt == lvl {
-						app.logLevel = i
-						break
-					}
-				}
-			})
-			if ui.Button(c, T("btn_open_dir")).Clicked() {
-				app.openDownloadDir()
-			}
-			if ui.Button(c, T("btn_copy_log")).Clicked() {
-				app.copyLog()
-			}
-			if ui.Button(c, T("btn_clear_log")).Clicked() {
-				app.clearLog()
-			}
-			if ui.Button(c, T("btn_export_log")).Clicked() {
-				go app.exportLog()
-			}
-		})
-
-		visible := app.filteredLogs()
-		ui.List(c, &app.logList, len(visible), func(i int) {
-			line := visible[i]
-			row := ui.Text(c, line.at.Format("15:04:05")+"  "+line.text).
-				TextColor(uiColor(line.token, t)).FontSize(12).Font("monospace").Selectable()
-			row.ContextMenu(func(m *ui.Menu) {
-				if m.Item(T("menu_copy_line")).Chosen() {
-					app.copyLogLine(line)
-				}
-				if m.Item(T("menu_copy_all")).Chosen() {
-					app.copyLog()
-				}
-			})
-		}).Grow(1).Shrink(0).MinHeight(150).Background(t.Background).
-			Border(1, t.Border).Radius(6).Padding(8).KeepScrollbars(true)
-
-		ui.Modal(c, &app.settingsOpen, func() {
-			ui.Column(c).Width(560).Gap(10).Padding(16).Children(func() {
-				ui.Text(c, T("settings_title")).FontSize(15).Bold()
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, T("lbl_download_dir")).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, app.downloadDir).Grow(1).FontSize(12).SingleLine().Tooltip(app.downloadDir)
-					if ui.Button(c, T("btn_browse")).Clicked() {
-						go app.browseDownloadDir()
-					}
-					if ui.Button(c, T("btn_open_dir")).Clicked() {
-						app.openDownloadDir()
-					}
-				})
-				proxyModes := []string{"system", "direct", "manual"}
-				modeOptions := []string{T("proxy_system"), T("proxy_direct"), T("proxy_manual")}
-				modeIdx := 0
-				for i, m := range proxyModes {
-					if m == app.proxyMode {
-						modeIdx = i
-					}
-				}
-				modeLabel := modeOptions[modeIdx]
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, T("proxy_mode_label")).FontSize(12).TextColor(t.TextMuted)
-					ui.Select(c, &modeLabel, modeOptions).Width(180).Label(T("proxy_mode_label")).OnChange(func() {
-						for i, opt := range modeOptions {
-							if opt == modeLabel {
-								app.proxyMode = proxyModes[i]
-								app.proxyDirty = true
-							}
-						}
-					})
-				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, T("lbl_proxy")).FontSize(12).TextColor(t.TextMuted)
-					input := ui.TextInput(c, &app.proxyInput).Grow(1).Placeholder(T("proxy_placeholder")).OnChange(func() { app.proxyDirty = true })
-					if app.proxyMode != "manual" {
-						input.Disabled(true)
-					}
-					if ui.Button(c, T("btn_save")).Clicked() {
-						app.saveProxy()
-					}
-				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					closeToTray := app.closeToTray
-					ui.Checkbox(c, &closeToTray, T("chk_close_to_tray")).OnChange(func() {
-						app.closeToTray = closeToTray
-						SaveCloseToTray(closeToTray)
-					})
-				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, T("lbl_speed_limit")).FontSize(12).TextColor(t.TextMuted)
-					ui.TextInput(c, &app.speedLimitInput).Width(140).Placeholder(T("speed_limit_placeholder")).OnChange(func() { app.speedLimitDirty = true })
-					if ui.Button(c, T("btn_save")).Clicked() {
-						app.saveSpeedLimit()
-					}
-				})
-				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, T("btn_test_proxy")).Clicked() {
-						app.testProxy()
-					}
-					if ui.Button(c, T("btn_reset_settings")).Clicked() {
-						app.resetSettings()
-					}
-					ui.Spacer(c)
-					if ui.Button(c, T("btn_close")).Clicked() {
-						app.closeSettings()
-					}
-				})
-			})
-		})
-		ui.Modal(c, &app.aboutOpen, func() {
-			ui.Column(c).Width(620).Gap(10).Padding(18).Children(func() {
-				ui.Text(c, T("win_title")).FontSize(17).Bold()
-				ui.Text(c, fmt.Sprintf(T("about_version"), appVersion, BaselineVersion)).
-					FontSize(12).TextColor(t.TextMuted)
-				ui.Text(c, T("about_copyright")).FontSize(12).TextColor(t.TextMuted)
-				ui.Divider(c)
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, T("lbl_download_dir")).Width(120).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, app.downloadDir).Grow(1).FontSize(12).SingleLine().Tooltip(app.downloadDir).Selectable()
-					if ui.Button(c, T("btn_open_dir")).Clicked() {
-						app.openDownloadDir()
-					}
-				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, T("lbl_log_dir")).Width(120).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, logDir()).Grow(1).FontSize(12).SingleLine().Tooltip(logDir()).Selectable()
-					if ui.Button(c, T("btn_open_log_dir")).Clicked() {
-						_ = mygo.Shell.OpenPath(logDir())
-					}
-				})
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Text(c, T("about_components_label")).Width(120).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, T("about_components")).Grow(1).FontSize(12)
-				})
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Text(c, T("about_shortcuts_label")).Width(120).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, T("about_shortcuts")).Grow(1).FontSize(12)
-				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, T("about_driver_page_label")).Width(120).FontSize(12).TextColor(t.TextMuted)
-					ui.Link(c, "nvidia.cn/Download/index.aspx", "https://www.nvidia.cn/Download/index.aspx")
-				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, T("lbl_installer_log")).Width(120).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, installerLogDir).Grow(1).FontSize(12).SingleLine().Tooltip(installerLogDir).Selectable()
-					if ui.Button(c, T("btn_open_installer_log")).Clicked() {
-						_ = mygo.Shell.OpenPath(installerLogDir)
-					}
-				})
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Text(c, T("lbl_last_result")).Width(120).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, app.lastResultText()).Grow(1).FontSize(12)
-				})
-				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, T("btn_check_update")).Disabled(app.updateChecking.Load()).Clicked() {
-						app.checkDriverUpdate()
-					}
-					if ui.Button(c, T("btn_check_app_update")).Clicked() {
-						updater.CheckForUpdates()
-					}
-					ui.Spacer(c)
-					if ui.Button(c, T("btn_close")).Clicked() {
-						app.aboutOpen = false
-					}
-				})
-			})
-		})
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
-			privilege := T("privilege_user")
-			if app.elevated {
-				privilege = T("privilege_admin")
-			}
-			state := T("state_ready")
-			if app.hasError.Load() {
-				state = T("state_error")
-			} else if app.busy.Load() {
-				state = T("state_running")
-			}
-			ui.Text(c, fmt.Sprintf(T("footer_status"), appVersion, privilege, state)).FontSize(12).TextColor(t.TextMuted)
-			if app.downloadControl.Load() != nil {
-				if app.downloadPaused.Load() {
-					ui.Text(c, T("state_paused")).FontSize(12).TextColor(t.Warning)
-				} else {
-					speed := float64(app.dlSpeedKB.Load()) / 1024
-					remain := time.Duration(app.dlRemainSec.Load()) * time.Second
-					ui.Text(c, fmt.Sprintf(T("footer_download"), fmt.Sprintf("%.1f MB/s", speed), formatDuration(remain))).
-						FontSize(12).TextColor(t.TextMuted)
-				}
-			}
-			ui.Spacer(c)
-			if ui.Button(c, T("btn_settings")).Clicked() {
-				app.settingsOpen = true
-			}
-			if ui.Button(c, T("btn_about")).Clicked() {
-				go app.showAbout()
-			}
-			ui.Text(c, T("lbl_lang")).FontSize(12).TextColor(t.TextMuted)
-			lang := "中文"
-			if currentLang.Load() == 1 {
-				lang = "English"
-			}
-			ui.Select(c, &lang, []string{"中文", "English"}).Width(160).Label(T("lbl_lang")).OnChange(func() {
-				if lang == "中文" {
-					app.switchLanguage(LangZH)
-					return
-				}
-				app.switchLanguage(LangEN)
-			})
-		})
-	})
-}
-
 // ---------------------------------------------------------------------------
 // 启动
 // ---------------------------------------------------------------------------
@@ -2453,7 +2053,7 @@ func StartGUI() {
 		return
 	}
 
-	mygo.App.SetLanguages("zh-Hans", "en")
+	mygo.App.SetLanguages(nuiSupportedLocales()...)
 	if currentLang.Load() == 1 {
 		mygo.App.SetLocale("en")
 	} else {
@@ -2465,6 +2065,7 @@ func StartGUI() {
 		tdrEnabled:      atomic.Bool{},
 		dpi:             96,
 	}
+	app.initNuxtUI()
 	app.logList.FollowEnd = true
 	app.elevated = isElevated()
 	app.downloadDir = defaultDownloadDir()
@@ -2503,7 +2104,7 @@ func StartGUI() {
 			MinWidth:  780,
 			MinHeight: 780,
 			StateKey:  "main",
-			Content:   ui.View(app.view),
+			Content:   ui.View(app.renderView),
 		})
 
 		app.setupTray()

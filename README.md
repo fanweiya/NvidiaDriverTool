@@ -162,8 +162,10 @@
 ```
 D:\NvidiaDriverTool/
 ├── main.go                # 程序入口：CLI 参数解析、子系统分发、控制台附着调度
-├── gui.go                 # mygo 原生 UI：声明式界面、状态模型、UI 线程编组、业务编排
-├── i18n.go                # 中英双语映射字典 (222 词条，支持热切换与偏好持久化)
+├── gui.go                 # 状态模型、UI 线程编组与业务编排
+├── gui_nuxt_view.go       # nui 声明式界面
+├── nuxt_ui.go             # nui 主题配置、选择器状态与确认框桥接
+├── i18n.go                # 中英双语映射字典，支持热切换与偏好持久化
 ├── detector.go            # 硬件检测引擎：nvidia-smi -> Win32 API -> 注册表 -> WMI 四级容灾
 ├── api.go                 # NVIDIA 官方元数据库匹配与 DCH / Studio / PB 直连检索
 ├── network.go             # 节点选择与自适应调度、重试策略、多地域 CDN 容灾
