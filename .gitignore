@@ -31,3 +31,5 @@ NvidiaDriverTool.exe~
 
 # 构建上传日志
 build-upload.log
+.verification/
+.agents/lock-*.json
