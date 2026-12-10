@@ -7,14 +7,25 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
+$tempDir = Join-Path $PSScriptRoot '.verification\tmp'
+New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+$env:TEMP = $tempDir
+$env:TMP = $tempDir
+$env:GOTMPDIR = $tempDir
+
 if ($Upload -and (-not $env:AWS_ACCESS_KEY_ID -or -not $env:AWS_SECRET_ACCESS_KEY)) {
     throw '上传前必须设置 AWS_ACCESS_KEY_ID 与 AWS_SECRET_ACCESS_KEY'
 }
 
-# 上传脚本存在性在构建前就校验：缺失时直接失败，不浪费一次完整构建。
-$uploader = 'C:\workspace\fanweiya相关\upload_r2.py'
-if ($Upload -and -not (Test-Path -LiteralPath $uploader)) {
-    throw "上传脚本缺失: $uploader"
+$publisher = 'C:\workspace\fanweiya相关\publish_mygo_r2.py'
+if ($Upload) {
+    if (-not (Test-Path -LiteralPath $publisher -PathType Leaf)) {
+        throw "发布脚本不存在: $publisher"
+    }
+    & python -c 'import boto3, cryptography, packaging'
+    if ($LASTEXITCODE -ne 0) {
+        throw '发布依赖检查失败，请安装 requirements-mygo-r2.txt'
+    }
 }
 
 $candidates = @(
@@ -49,11 +60,6 @@ if ($Upload -and -not $env:AWS_REGION) {
     $env:AWS_REGION = 'auto'
 }
 
-$buildArgs = @('build')
-if ($Upload) {
-    $buildArgs += '-upload'
-}
-
 # 正式构建由 mygo 根据当前配置生成 PE 图标与版本资源。
 $legacyResource = Join-Path $PSScriptRoot 'version.syso'
 $savedResource = $null
@@ -64,7 +70,7 @@ if (Test-Path -LiteralPath $legacyResource -PathType Leaf) {
     Move-Item -LiteralPath $legacyResource -Destination $savedResource
 }
 try {
-    & mygo @buildArgs
+    & mygo build
     if ($LASTEXITCODE -ne 0) {
         throw "mygo build 失败，退出码 $LASTEXITCODE"
     }
@@ -93,10 +99,10 @@ Compress-Archive -LiteralPath $builtExe -DestinationPath $portableZipPath
 Write-Host "已生成免安装便携版: $portableZipPath"
 
 if ($Upload) {
-    Write-Host '正在上传免安装便携版至 Cloudflare R2...'
-    & python $uploader $portableZipPath "nvidiadrivertool/$portableZipName" 'application/zip'
+    Write-Host '正在发布并核验当前版本，完成后清理 R2 历史文件...'
+    & python $publisher --prefix nvidiadrivertool --directory 'build/windows-amd64' --version $ver --public-key $mygoConfig.updates.publicKey
     if ($LASTEXITCODE -ne 0) {
-        throw "上传 R2 失败，退出码 $LASTEXITCODE"
+        throw "发布 R2 失败，退出码 $LASTEXITCODE"
     }
 }
 

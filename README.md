@@ -202,10 +202,12 @@ D:\NvidiaDriverTool/
 
 脚本通过 `mygo build` 按 `mygo.json` 打包：注入更新元数据端点与签名公钥（自动更新仅对这种产物有效），在 `build\windows-amd64\` 下产出可执行文件与安装包，同时把主程序复制到项目根目录，并打包一份免安装便携版 zip。
 
-发布更新时加 `-Upload`，更新包与便携版 zip 将上传至 Cloudflare R2 更新通道：
+发布更新时使用 `-Upload`，脚本通过统一发布器上传并核验当前产物，然后清理 R2 历史文件：
 ```powershell
 .\build.ps1 -Upload
 ```
+
+发布器为 `C:\workspace\fanweiya相关\publish_mygo_r2.py`，Python 依赖通过同目录的 `requirements-mygo-r2.txt` 安装，R2 凭据通过环境变量提供。发布器核验更新包、差分包、主程序、安装包、便携包和安装脚本，更新清单与校验文件后清理历史文件。R2 仅保留最新版本和当前清单引用的差分包，GitHub Releases 保留历史发布。
 
 #### 备选：普通本地编译（build.bat）
 
