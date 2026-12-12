@@ -17,12 +17,10 @@ func nuiLogColor(token uint32, t nui.Theme) ui.Color {
 		return t.Error
 	case colWarn:
 		return t.Warning
-	case colOK, colStepDone:
+	case colOK:
 		return t.Success
-	case colURL, colStepActive:
+	case colURL:
 		return t.Primary
-	case colStepPending:
-		return t.Muted
 	default:
 		return t.Text
 	}

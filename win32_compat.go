@@ -20,7 +20,6 @@ var (
 	procShellExecuteExW     = shell32.NewProc("ShellExecuteExW")
 
 	procGetUserDefaultUILanguage = kernel32.NewProc("GetUserDefaultUILanguage")
-	procFindWindowW              = user32.NewProc("FindWindowW")
 	procShowWindow               = user32.NewProc("ShowWindow")
 	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
 	procEnumWindows              = user32.NewProc("EnumWindows")
@@ -44,33 +43,32 @@ func systemUILang() Lang {
 	return LangEN
 }
 
-// singleInstanceMutex 保存互斥量句柄，进程存活期间一直持有。
-var singleInstanceMutex uintptr
-
 const errorAlreadyExists = syscall.Errno(183)
 
 // ensureSingleInstance 用命名互斥量限制同一时间只运行一个图形界面实例。
-// 已有实例时尝试把它的窗口提到前台并返回 false。
-func ensureSingleInstance() bool {
+// 调用者持有句柄直到界面退出。已有实例时激活其窗口并返回零。
+func ensureSingleInstance() uintptr {
 	name := toUTF16("Local\\NvidiaDriverTool.GUI")
 	h, _, err := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(name)))
 	if errno, ok := err.(syscall.Errno); ok && errno == errorAlreadyExists {
+		if h != 0 {
+			procCloseHandle.Call(h)
+		}
 		if hwnd := findWindowByTitlePart(T("win_title")); hwnd != 0 {
 			procShowWindow.Call(hwnd, 9)
 			procSetForegroundWindow.Call(hwnd)
-			return false
+			return 0
 		}
 		// App.Run 之前不能弹 mygo 对话框（会 panic），只打印提示。
 		fmt.Println(T("single_instance_body"))
-		return false
+		return 0
 	}
 	if h == 0 {
 		// 互斥量创建失败时不能当作独占成功，否则会出现并发的第二个实例。
 		fmt.Println(T("single_instance_body"))
-		return false
+		return 0
 	}
-	singleInstanceMutex = h
-	return true
+	return h
 }
 
 const hkeyCurrentUser = 0x80000001

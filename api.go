@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -48,6 +49,21 @@ func FetchMetadataWithLog(log NetworkLog) ([]ProductMeta, error) {
 		return nil, fmt.Errorf("failed to fetch NVIDIA metadata: %w", err)
 	}
 
+	products, err := parseMetadata(body)
+	if err != nil {
+		return nil, err
+	}
+	cacheBytes, err := json.Marshal(products)
+	if err != nil {
+		return nil, fmt.Errorf("encode NVIDIA metadata: %w", err)
+	}
+	if err := os.WriteFile(cachePath, cacheBytes, 0644); err != nil {
+		return nil, fmt.Errorf("save NVIDIA metadata: %w", err)
+	}
+	return products, nil
+}
+
+func parseMetadata(body []byte) ([]ProductMeta, error) {
 	var root struct {
 		ProductNames map[string]json.RawMessage `json:"ProductNames"`
 	}
@@ -55,18 +71,22 @@ func FetchMetadataWithLog(log NetworkLog) ([]ProductMeta, error) {
 		return nil, fmt.Errorf("failed to parse NVIDIA metadata JSON: %w", err)
 	}
 
-	var products []ProductMeta
-	for _, raw := range root.ProductNames {
-		var p ProductMeta
-		if err := json.Unmarshal(raw, &p); err == nil && p.ProductSeriesID != nil {
-			products = append(products, p)
+	products := make([]ProductMeta, 0, len(root.ProductNames))
+	for key, raw := range root.ProductNames {
+		if key == "MethodCalled" {
+			continue
 		}
+		var p ProductMeta
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("NVIDIA ProductNames[%q]: %w", key, err)
+		}
+		if p.ProductSeriesID == nil || p.ProductFamilyID == nil || p.OperatingSystemID == nil || p.ProductNameMeta == "" {
+			return nil, fmt.Errorf("NVIDIA ProductNames[%q]: missing series, family, operating system or model", key)
+		}
+		products = append(products, p)
 	}
 
-	if len(products) > 0 {
-		cacheBytes, _ := json.Marshal(products)
-		_ = os.WriteFile(cachePath, cacheBytes, 0644)
-	} else {
+	if len(products) == 0 {
 		return nil, fmt.Errorf("NVIDIA metadata service returned an empty product database")
 	}
 
@@ -94,6 +114,8 @@ func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
 		!strings.Contains(clean, "server")
 
 	targetIsMobile := isMobileGPU(rawName)
+	// 规范化保留全部数字。先排除缺少型号数字的记录，再检查完整名称和设备类型。
+	number := reModelNumber.FindString(clean)
 
 	matchPass := func(allowMobileFallback bool) (*ProductMeta, error) {
 		var best *ProductMeta
@@ -102,9 +124,15 @@ func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
 
 		for i := range products {
 			p := &products[i]
-			nameLower := strings.ToLower(p.ProductNameMeta)
-			parts := strings.Split(p.ProductNameMeta, "|")
-			if len(parts) != 3 {
+			if number != "" && !strings.Contains(p.ProductNameMeta, number) {
+				continue
+			}
+			_, rest, _ := strings.Cut(p.ProductNameMeta, "|")
+			label, osName, ok := strings.Cut(rest, "|")
+			osName = strings.TrimSpace(osName)
+			// 此程序发布为 Windows x64，Windows 11 (ARM) 使用独立的驱动。
+			windows11 := strings.EqualFold(osName, "Windows 11")
+			if !ok || !windows11 && !strings.EqualFold(osName, "Windows 10 64-bit") {
 				continue
 			}
 			// Desktop RTX/Quadro searches must use the workstation category, not Data Center.
@@ -113,7 +141,7 @@ func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
 			}
 
 			// Match hardware form factor: mobile vs desktop.
-			pIsMobile := isMobileGPU(nameLower)
+			pIsMobile := isMobileGPU(p.ProductNameMeta)
 			if targetIsMobile && !pIsMobile {
 				continue
 			}
@@ -121,13 +149,8 @@ func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
 				continue
 			}
 
-			// Ensure target OS is Windows 10/11 64-bit
-			if !strings.Contains(nameLower, "windows 11") && !strings.Contains(nameLower, "windows 10 64-bit") {
-				continue
-			}
-
 			// Match only the model segment, with token boundaries, not the series label.
-			model := normalizeGPUName(parts[1])
+			model := normalizeGPUName(label)
 			if model != clean && !strings.HasPrefix(model, clean+" ") {
 				continue
 			}
@@ -135,7 +158,7 @@ func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
 			if model == clean {
 				score += 10
 			}
-			if strings.Contains(nameLower, "windows 11") {
+			if windows11 {
 				score++
 			}
 			if score > bestScore {
@@ -171,8 +194,9 @@ func MatchGPU(rawName string, products []ProductMeta) (*ProductMeta, error) {
 
 // reStripGPU and reStripMaxQ are compiled once at package init rather than on every call.
 var (
-	reStripGPU  = regexp.MustCompile(`(?i)\b(nvidia|geforce|graphics|display|adapter)\b`)
-	reStripMaxQ = regexp.MustCompile(`(?i)(?:\bwith\s+)?(?:\(\s*)?\bmax-?q\b(?:\s+design)?(?:\s*\))?`)
+	reModelNumber = regexp.MustCompile(`[0-9]+`)
+	reStripGPU    = regexp.MustCompile(`(?i)\b(nvidia|geforce|graphics|display|adapter)\b`)
+	reStripMaxQ   = regexp.MustCompile(`(?i)(?:\bwith\s+)?(?:\(\s*)?\bmax-?q\b(?:\s+design)?(?:\s*\))?`)
 )
 
 func normalizeGPUName(name string) string {
@@ -187,6 +211,22 @@ func QueryDriver(meta *ProductMeta) (*DriverInfo, error) {
 }
 
 func QueryDriverWithLog(meta *ProductMeta, log NetworkLog) (*DriverInfo, error) {
+	if meta == nil {
+		return nil, fmt.Errorf("missing NVIDIA product metadata")
+	}
+	for _, field := range []struct {
+		name  string
+		value any
+	}{
+		{"ProductTypeID", meta.ProductTypeID},
+		{"ProductSeriesID", meta.ProductSeriesID},
+		{"ProductFamilyID", meta.ProductFamilyID},
+		{"OperatingSystemID", meta.OperatingSystemID},
+	} {
+		if id, err := strconv.ParseUint(fmt.Sprint(field.value), 10, 32); err != nil || id == 0 {
+			return nil, fmt.Errorf("NVIDIA %s must be a positive integer", field.name)
+		}
+	}
 	client := newNvidiaClient(45 * time.Second)
 	defer client.CloseIdleConnections()
 	return queryDriver(meta, client, log)

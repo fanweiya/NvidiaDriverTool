@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -30,10 +32,6 @@ const (
 	colWarn  uint32 = 0x0000629A
 	colError uint32 = 0x000000C8
 	colURL   uint32 = 0x00B25A00
-
-	colStepPending uint32 = 0x00696969
-	colStepActive  uint32 = 0x001F7A00
-	colStepDone    uint32 = 0x00335C00
 )
 
 // 步骤节点状态。
@@ -53,7 +51,7 @@ var appIconPNG []byte
 // 一切展示用版本字符串都由它拼接，禁止再散落硬编码。发布时须与 mygo.json
 // 的 version、version.rc 的 FILEVERSION 同步改动，三者一致性由
 // version_consistency_test.go 锁定。
-const appVersion = "1.0.6"
+const appVersion = "1.0.7"
 
 // installerLogDir 是 NVIDIA 安装程序写入详细日志的目录。
 const installerLogDir = `C:\ProgramData\NVIDIA Corporation\NVIDIA Installer2`
@@ -157,8 +155,6 @@ type GUIApp struct {
 	suppressProgress atomic.Bool
 	installPhase     atomic.Bool
 }
-
-var globalApp *GUIApp
 
 // ---------------------------------------------------------------------------
 // UI 线程编组
@@ -1096,16 +1092,6 @@ func (app *GUIApp) stepStateOf(idx int) int {
 	return app.stepStatus[idx]
 }
 
-func (app *GUIApp) stepColor(idx int) uint32 {
-	switch app.stepStateOf(idx) {
-	case stepActive:
-		return colStepActive
-	case stepDone:
-		return colStepDone
-	}
-	return colStepPending
-}
-
 // applyStepState 在主线程内推进节点状态，前面的节点一并标记为完成。
 func (app *GUIApp) applyStepState(idx, state int) {
 	app.stepStateMu.Lock()
@@ -1641,6 +1627,10 @@ func (app *GUIApp) downloadInternal(pipeline bool) bool {
 		}
 	}, app.appendLog, ctrl)
 
+	if errors.Is(err, context.Canceled) {
+		app.resetProgressState()
+		return false
+	}
 	if err != nil {
 		app.appendLog(fmt.Sprintf(T("err_down_fail"), err))
 		app.setErrorProgress()
@@ -2053,9 +2043,11 @@ func (app *GUIApp) segmentFill(idx int) float64 {
 // StartGUI 创建 mygo 窗口并运行原生事件循环。
 func StartGUI() {
 	runtime.LockOSThread()
-	if !ensureSingleInstance() {
+	instance := ensureSingleInstance()
+	if instance == 0 {
 		return
 	}
+	defer procCloseHandle.Call(instance)
 
 	mygo.App.SetLanguages(nuiSupportedLocales()...)
 	if currentLang.Load() == 1 {
@@ -2093,7 +2085,6 @@ func StartGUI() {
 		app.stepBase[i] = T(key)
 	}
 	app.stepStateMu.Unlock()
-	globalApp = app
 
 	app.openLogFile()
 	app.printLogBanner()

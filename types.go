@@ -18,19 +18,6 @@ type ProductMeta struct {
 	ProductNameMeta   string      `json:"ProductNameMeta"`
 }
 
-// MetaResponse represents the root JSON from NVIDIA's metadata service
-type MetaResponse struct {
-	ProductNames map[string]jsonRawOrString `json:"ProductNames"`
-}
-
-// jsonRawOrString handles polymorphic JSON items in ProductNames
-type jsonRawOrString []byte
-
-func (j *jsonRawOrString) UnmarshalJSON(b []byte) error {
-	*j = append((*j)[0:0], b...)
-	return nil
-}
-
 // DriverInfo holds resolved driver download details
 type DriverInfo struct {
 	Version       string

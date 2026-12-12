@@ -37,26 +37,23 @@ type resumeInfo struct {
 // download continues where it stopped.
 type DownloadControl struct {
 	mu      sync.Mutex
-	cond    *sync.Cond
-	paused  bool
-	aborted bool   // set by Abort(); checked by retry loops to bail out
-	abortFn func() // cancels the HTTP transport, aborting all in-flight requests
+	resume  chan struct{}
+	aborted bool
+	abortFn func()
 }
 
 func NewDownloadControl() *DownloadControl {
-	c := &DownloadControl{}
-	c.cond = sync.NewCond(&c.mu)
-	return c
+	return &DownloadControl{}
 }
 
-// Pause returns whether pausing was accepted (false if already paused).
+// Pause 只接受尚未暂停且尚未取消的下载。
 func (c *DownloadControl) Pause() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.paused {
+	if c.resume != nil || c.aborted {
 		return false
 	}
-	c.paused = true
+	c.resume = make(chan struct{})
 	return true
 }
 
@@ -64,50 +61,56 @@ func (c *DownloadControl) Pause() bool {
 func (c *DownloadControl) Resume() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.paused = false
-	c.cond.Broadcast()
+	if c.resume != nil {
+		close(c.resume)
+		c.resume = nil
+	}
 }
 
 // PauseRequested reports whether a pause is pending without blocking.
 func (c *DownloadControl) PauseRequested() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.paused
+	return c.resume != nil
 }
 
 // WaitForResume blocks until the download is resumed.
 func (c *DownloadControl) WaitForResume() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for c.paused {
-		c.cond.Wait()
+	for {
+		c.mu.Lock()
+		resume := c.resume
+		c.mu.Unlock()
+		if resume == nil {
+			return
+		}
+		<-resume
 	}
 }
 
-// SetAbortFunc stores a function that aborts the download by closing
-// the underlying HTTP transport connections. Called by the GUI when
-// the user confirms window close during an active download.
+// SetAbortFunc 在等待重试和发送请求之间切换。已取消时立即通知新注册的操作。
 func (c *DownloadControl) SetAbortFunc(fn func()) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.abortFn = fn
+	aborted := c.aborted
+	if !aborted {
+		c.abortFn = fn
+	}
+	c.mu.Unlock()
+	if aborted && fn != nil {
+		fn()
+	}
 }
 
-// Abort cancels the download by tearing down the HTTP transport.
-// Safe to call from any goroutine; does nothing if no abort func is set.
+// Abort 终止下载，同时唤醒暂停中的读取操作。
 func (c *DownloadControl) Abort() {
 	c.mu.Lock()
 	c.aborted = true
 	fn := c.abortFn
+	c.abortFn = nil
 	c.mu.Unlock()
+	c.Resume()
 	if fn != nil {
 		fn()
 	}
-	// Wake up the download loop if it's paused so it can exit.
-	c.mu.Lock()
-	c.paused = false
-	c.cond.Broadcast()
-	c.mu.Unlock()
 }
 
 // Aborted reports whether Abort() has been called.
@@ -123,15 +126,32 @@ func DownloadDriverWithLog(address, targetDir string, progress ProgressCallback,
 
 // DownloadDriverWithControl downloads using a caller-provided pause control.
 func DownloadDriverWithControl(address, targetDir string, progress ProgressCallback, log NetworkLog, control *DownloadControl) (string, error) {
+	if control == nil {
+		return "", errors.New("missing download control: use NewDownloadControl()")
+	}
+	if control.Aborted() {
+		return "", context.Canceled
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", errors.New("driver URL requires an HTTP or HTTPS address with a host")
+	}
+	if strings.TrimSpace(targetDir) == "" {
+		return "", errors.New("driver download directory is empty")
+	}
 	client := newNvidiaClient(0)
 	defer client.CloseIdleConnections()
-	// Wire up abort so the GUI can cancel this download on window close.
-	control.SetAbortFunc(func() { client.CloseIdleConnections() })
-	defer control.SetAbortFunc(nil)
-	path, err := downloadSources(client, officialDownloadSources(address), targetDir, progress, log, time.Sleep, 45*time.Second, control)
+	wait := func(delay time.Duration) {
+		ctx, cancel := context.WithTimeout(context.Background(), delay)
+		defer cancel()
+		control.SetAbortFunc(cancel)
+		defer control.SetAbortFunc(nil)
+		<-ctx.Done()
+	}
+	path, err := downloadSources(client, officialDownloadSources(address), targetDir, progress, log, wait, 45*time.Second, control)
 	if err == nil {
 		atomic.StoreInt32(&consecutiveDownloadFailures, 0)
-	} else {
+	} else if !errors.Is(err, context.Canceled) {
 		atomic.AddInt32(&consecutiveDownloadFailures, 1)
 	}
 	return path, err
@@ -172,6 +192,12 @@ func sourceHost(address string) string {
 }
 
 func downloadSources(client *http.Client, sources []string, dir string, progress ProgressCallback, log NetworkLog, sleep func(time.Duration), idle time.Duration, control *DownloadControl) (string, error) {
+	if len(sources) == 0 {
+		return "", errors.New("no driver download sources")
+	}
+	if client == nil || control == nil || sleep == nil || idle <= 0 {
+		return "", errors.New("driver download requires a client, control, retry delay handler and positive idle timeout")
+	}
 	// Prefer the node that owns a resumable file from the previous run.
 	sources = append([]string(nil), sources...)
 	for i, source := range sources {
@@ -189,16 +215,20 @@ func downloadSources(client *http.Client, sources []string, dir string, progress
 			continue
 		}
 		for attempt := 0; attempt < networkAttempts; attempt++ {
-			if control != nil && control.Aborted() {
-				return "", fmt.Errorf("download aborted")
+			if control.Aborted() {
+				return "", context.Canceled
 			}
 			if log != nil {
-				log(fmt.Sprintf(T("network_attempt"), source, attempt+1, networkAttempts))
+				log(fmt.Sprintf(T("network_attempt"), host, attempt+1, networkAttempts))
 			}
 			path, err := downloadAttempt(client, source, dir, progress, log, idle, control)
 			if err == nil {
 				return path, nil
 			}
+			if control.Aborted() || errors.Is(err, context.Canceled) {
+				return "", context.Canceled
+			}
+			err = fmt.Errorf("download host=%s attempt=%d: %w", host, attempt+1, err)
 			if log != nil {
 				log(fmt.Sprintf("[WARN] %v", err))
 			}
@@ -210,20 +240,17 @@ func downloadSources(client *http.Client, sources []string, dir string, progress
 			if errors.As(err, &status) {
 				if status.wait > 30*time.Second || (attempt == networkAttempts-1 && (status.wait > 0 || status.status == 429)) {
 					rateLimitedHosts[host] = true
-					failures = append(failures, fmt.Errorf("%s: %w", source, err))
+					failures = append(failures, err)
 					break
 				}
 			}
 			delay, retry := retryDelay(err, attempt)
 			if !retry || attempt == networkAttempts-1 {
-				failures = append(failures, fmt.Errorf("%s: %w", source, err))
+				failures = append(failures, err)
 				break
 			}
 			if log != nil {
 				log(fmt.Sprintf(T("network_retry"), delay))
-			}
-			if control != nil && control.Aborted() {
-				return "", fmt.Errorf("download aborted")
 			}
 			sleep(delay)
 		}
@@ -256,14 +283,8 @@ func downloadAttempt(client *http.Client, address, dir string, progress Progress
 	state, offset := loadResume(partial, address)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// Wire context cancellation into the control so Abort() can cancel
-	// this in-flight HTTP request immediately, not just idle connections.
-	if control != nil {
-		control.SetAbortFunc(func() {
-			cancel()
-			client.CloseIdleConnections()
-		})
-	}
+	control.SetAbortFunc(cancel)
+	defer control.SetAbortFunc(nil)
 	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if err != nil {
 		return "", err
@@ -282,7 +303,6 @@ func downloadAttempt(client *http.Client, address, dir string, progress Progress
 		return "", err
 	}
 	defer resp.Body.Close()
-	resp.Body = &rateLimitedBody{r: resp.Body, control: control}
 	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 		os.Remove(partial + ".json")
 		return "", fmt.Errorf("resume range expired; restarting: %w", io.ErrUnexpectedEOF)
@@ -326,14 +346,16 @@ func downloadAttempt(client *http.Client, address, dir string, progress Progress
 	timer := time.AfterFunc(idle, cancel)
 	defer timer.Stop()
 	downloaded, err := copyDriverBody(out, resp.Body, offset, total, progress, timer, idle, control)
+	if control.Aborted() {
+		return "", context.Canceled
+	}
 	if ctx.Err() != nil {
-		return "", fmt.Errorf("no download data for %s: %w", idle, io.ErrUnexpectedEOF)
+		err = fmt.Errorf("no download data for %s: %w", idle, io.ErrUnexpectedEOF)
+	} else if err == nil && total >= 0 && downloaded != total {
+		err = io.ErrUnexpectedEOF
 	}
 	if err != nil {
-		return "", err
-	}
-	if total >= 0 && downloaded != total {
-		return "", io.ErrUnexpectedEOF
+		return "", fmt.Errorf("transfer file=%q received=%d expected=%d: %w", partial, downloaded, total, err)
 	}
 	if err := out.Close(); err != nil {
 		return "", err
@@ -342,6 +364,9 @@ func downloadAttempt(client *http.Client, address, dir string, progress Progress
 		os.Remove(partial)
 		os.Remove(partial + ".json")
 		return "", err
+	}
+	if control.Aborted() {
+		return "", context.Canceled
 	}
 	if err := os.Rename(partial, final); err != nil {
 		return "", err
@@ -368,26 +393,36 @@ func responseValidator(resp *http.Response) string {
 func copyDriverBody(out io.Writer, body io.Reader, downloaded, total int64, progress ProgressCallback, timer *time.Timer, idle time.Duration, control *DownloadControl) (int64, error) {
 	buf := make([]byte, 128*1024)
 	lastTime, lastBytes := time.Now(), downloaded
+	start, offset := lastTime, downloaded
+	timer.Stop()
 	for {
-		// Pausing parks the read loop with the stall timer stopped, so the idle
-		// window is not consumed while the user has it paused.
-		if control != nil && control.PauseRequested() {
-			timer.Stop()
+		if control.PauseRequested() {
 			control.WaitForResume()
 			lastTime, lastBytes = time.Now(), downloaded
-			timer.Reset(idle)
+			start, offset = lastTime, downloaded
 		}
+		if control.Aborted() {
+			return downloaded, context.Canceled
+		}
+		// 只计算网络读取耗时，暂停、写入、进度回调和主动限速不占用超时时间。
+		timer.Reset(idle)
 		n, readErr := body.Read(buf)
+		timer.Stop()
 		if n > 0 {
-			timer.Reset(idle)
+			waitDownloadLimit(start, downloaded-offset+int64(n), control)
+		}
+		if control.Aborted() {
+			return downloaded, context.Canceled
+		}
+		if n > 0 {
 			written, err := out.Write(buf[:n])
+			downloaded += int64(written)
 			if err != nil {
 				return downloaded, err
 			}
 			if written != n {
 				return downloaded, io.ErrShortWrite
 			}
-			downloaded += int64(n)
 			if elapsed := time.Since(lastTime).Seconds(); progress != nil && elapsed >= 0.3 {
 				pct := 0
 				if total > 0 {
@@ -439,44 +474,17 @@ func computeFileSHA256(path string) (string, error) {
 // downloadSpeedLimitKB 是当前的下载限速（KB/s），0 表示不限速；改动立即对进行中的下载生效。
 var downloadSpeedLimitKB atomic.Int64
 
-// rateLimitedBody 按每秒字节数限制读取速度，用于下载限速。
-// 等待按 100ms 切片并检查暂停/中止，避免低限速时长时间无法响应取消。
-type rateLimitedBody struct {
-	r       io.ReadCloser
-	control *DownloadControl
-	start   time.Time
-	read    int64
-}
-
-func (b *rateLimitedBody) Read(p []byte) (int, error) {
-	if b.start.IsZero() {
-		b.start = time.Now()
-	}
-	n, err := b.r.Read(p)
-	if n <= 0 || err != nil {
-		return n, err
-	}
-	b.read += int64(n)
+func waitDownloadLimit(start time.Time, received int64, control *DownloadControl) {
 	for {
 		limit := downloadSpeedLimitKB.Load()
-		if limit <= 0 {
-			return n, nil
+		if limit <= 0 || control.Aborted() || control.PauseRequested() {
+			return
 		}
-		perSecond := limit * 1024
-		expected := time.Duration(float64(b.read) / float64(perSecond) * float64(time.Second))
-		wait := expected - time.Since(b.start)
+		expected := time.Duration(float64(received) / (float64(limit) * 1024) * float64(time.Second))
+		wait := expected - time.Since(start)
 		if wait <= 0 {
-			return n, nil
+			return
 		}
-		if wait > 100*time.Millisecond {
-			wait = 100 * time.Millisecond
-		}
-		time.Sleep(wait)
-		if b.control != nil && (b.control.Aborted() || b.control.PauseRequested()) {
-			// 让出控制权，由复制循环处理暂停与中止
-			return n, nil
-		}
+		time.Sleep(min(wait, 100*time.Millisecond))
 	}
 }
-
-func (b *rateLimitedBody) Close() error { return b.r.Close() }
