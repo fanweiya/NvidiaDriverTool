@@ -61,7 +61,7 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          Compress-Archive -Path NvidiaDriverTool.exe, README.md, LICENSE -DestinationPath NvidiaDriverTool-win64.zip -Force
+          Compress-Archive -Path NvidiaDriverTool.exe, README.md, README.zh-CN.md, LICENSE -DestinationPath NvidiaDriverTool-win64.zip -Force
           Get-FileHash NvidiaDriverTool.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  NvidiaDriverTool.exe" } | Out-File -Encoding ascii SHA256SUMS.txt
           Get-FileHash NvidiaDriverTool-win64.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  NvidiaDriverTool-win64.zip" } | Out-File -Encoding ascii -Append SHA256SUMS.txt
 
