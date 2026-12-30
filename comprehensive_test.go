@@ -49,13 +49,17 @@ func TestAbortWakesPausedDownload(t *testing.T) {
 	}
 }
 
-func TestAbortCallsAbortFunc(t *testing.T) {
+func TestAbortCancelsContext(t *testing.T) {
 	ctrl := NewDownloadControl()
-	var called atomic.Int32
-	ctrl.SetAbortFunc(func() { called.Add(1) })
 	ctrl.Abort()
-	if called.Load() != 1 {
-		t.Fatalf("abortFn calls = %d, want 1", called.Load())
+	ctrl.Abort() // 幂等
+	select {
+	case <-ctrl.Context().Done():
+	default:
+		t.Fatal("Abort did not cancel the download context")
+	}
+	if ctrl.Pause() {
+		t.Fatal("Pause after Abort should be rejected")
 	}
 }
 
@@ -504,11 +508,11 @@ func TestOfficialDownloadSourcesDedup(t *testing.T) {
 	}
 }
 
-// ===========================================================================
-// SetAbortFunc thread safety
-// ===========================================================================
+// ============================================================================
+// Abort/Pause/Resume 并发安全与状态机终态
+// ============================================================================
 
-func TestSetAbortFuncConcurrency(t *testing.T) {
+func TestDownloadControlConcurrency(t *testing.T) {
 	ctrl := NewDownloadControl()
 	var wg sync.WaitGroup
 	for i := 0; i < 10; i++ {
@@ -516,13 +520,16 @@ func TestSetAbortFuncConcurrency(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
-				ctrl.SetAbortFunc(func() {})
+				ctrl.Pause()
+				ctrl.Resume()
 				ctrl.Abort()
-				ctrl.SetAbortFunc(nil)
 			}
 		}()
 	}
 	wg.Wait()
+	if !ctrl.Aborted() {
+		t.Fatal("control should end aborted")
+	}
 }
 
 // ===========================================================================

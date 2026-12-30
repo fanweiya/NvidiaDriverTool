@@ -32,27 +32,51 @@ type resumeInfo struct {
 	Total     int64
 }
 
-// DownloadControl pauses, resumes, and aborts an in-flight download.
-// Progress and resume state are untouched by pause/resume, so a paused
-// download continues where it stopped.
+// downloadState 是单项下载的显式状态机：idle -> running <-> paused -> aborted。
+// 取消贯穿整项下载：Abort 取消 control 自带的 context，之后绑定的每次尝试
+// 都从它派生，检查后、绑定前发生的取消也不会漏掉。零值可用，context 惰性创建。
+type downloadState int
+
+const (
+	downloadIdle downloadState = iota
+	downloadRunning
+	downloadPaused
+	downloadAborted
+)
+
 type DownloadControl struct {
-	mu      sync.Mutex
-	resume  chan struct{}
-	aborted bool
-	abortFn func()
+	mu     sync.Mutex
+	resume chan struct{}
+	state  downloadState
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 func NewDownloadControl() *DownloadControl {
 	return &DownloadControl{}
 }
 
+// Context 返回整项下载的 context，Abort 后立即取消；已取消时返回已取消的 context。
+func (c *DownloadControl) Context() context.Context {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ctx == nil {
+		c.ctx, c.cancel = context.WithCancel(context.Background())
+		if c.state == downloadAborted {
+			c.cancel()
+		}
+	}
+	return c.ctx
+}
+
 // Pause 只接受尚未暂停且尚未取消的下载。
 func (c *DownloadControl) Pause() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.resume != nil || c.aborted {
+	if c.state == downloadPaused || c.state == downloadAborted {
 		return false
 	}
+	c.state = downloadPaused
 	c.resume = make(chan struct{})
 	return true
 }
@@ -61,7 +85,8 @@ func (c *DownloadControl) Pause() bool {
 func (c *DownloadControl) Resume() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.resume != nil {
+	if c.state == downloadPaused {
+		c.state = downloadRunning
 		close(c.resume)
 		c.resume = nil
 	}
@@ -71,10 +96,10 @@ func (c *DownloadControl) Resume() {
 func (c *DownloadControl) PauseRequested() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.resume != nil
+	return c.state == downloadPaused
 }
 
-// WaitForResume blocks until the download is resumed.
+// WaitForResume blocks until the download is resumed or aborted.
 func (c *DownloadControl) WaitForResume() {
 	for {
 		c.mu.Lock()
@@ -87,29 +112,23 @@ func (c *DownloadControl) WaitForResume() {
 	}
 }
 
-// SetAbortFunc 在等待重试和发送请求之间切换。已取消时立即通知新注册的操作。
-func (c *DownloadControl) SetAbortFunc(fn func()) {
-	c.mu.Lock()
-	aborted := c.aborted
-	if !aborted {
-		c.abortFn = fn
-	}
-	c.mu.Unlock()
-	if aborted && fn != nil {
-		fn()
-	}
-}
-
-// Abort 终止下载，同时唤醒暂停中的读取操作。
+// Abort 终止下载：取消整项 context 并唤醒暂停中的读取操作。幂等。
 func (c *DownloadControl) Abort() {
 	c.mu.Lock()
-	c.aborted = true
-	fn := c.abortFn
-	c.abortFn = nil
+	if c.state == downloadAborted {
+		c.mu.Unlock()
+		return
+	}
+	wasPaused := c.state == downloadPaused
+	c.state = downloadAborted
+	cancel := c.cancel
+	if wasPaused {
+		close(c.resume)
+		c.resume = nil
+	}
 	c.mu.Unlock()
-	c.Resume()
-	if fn != nil {
-		fn()
+	if cancel != nil {
+		cancel()
 	}
 }
 
@@ -117,11 +136,7 @@ func (c *DownloadControl) Abort() {
 func (c *DownloadControl) Aborted() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.aborted
-}
-
-func DownloadDriverWithLog(address, targetDir string, progress ProgressCallback, log NetworkLog) (string, error) {
-	return DownloadDriverWithControl(address, targetDir, progress, log, NewDownloadControl())
+	return c.state == downloadAborted
 }
 
 // DownloadDriverWithControl downloads using a caller-provided pause control.
@@ -142,10 +157,8 @@ func DownloadDriverWithControl(address, targetDir string, progress ProgressCallb
 	client := newNvidiaClient(0)
 	defer client.CloseIdleConnections()
 	wait := func(delay time.Duration) {
-		ctx, cancel := context.WithTimeout(context.Background(), delay)
+		ctx, cancel := context.WithTimeout(control.Context(), delay)
 		defer cancel()
-		control.SetAbortFunc(cancel)
-		defer control.SetAbortFunc(nil)
 		<-ctx.Done()
 	}
 	path, err := downloadSources(client, officialDownloadSources(address), targetDir, progress, log, wait, 45*time.Second, control)
@@ -281,10 +294,13 @@ func downloadAttempt(client *http.Client, address, dir string, progress Progress
 	final := filepath.Join(dir, resolveFileName(address, nil))
 	partial := final + ".downloading"
 	state, offset := loadResume(partial, address)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(control.Context())
 	defer cancel()
-	control.SetAbortFunc(cancel)
-	defer control.SetAbortFunc(nil)
+	// 绑定后复查：取消若发生在尝试检查之后、绑定之前，派生 context 已取消，
+	// 这里直接返回，不再发出请求。
+	if control.Aborted() {
+		return "", context.Canceled
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if err != nil {
 		return "", err

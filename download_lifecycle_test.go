@@ -16,9 +16,8 @@ import (
 func TestDownloadAbortBeforeRegistration(t *testing.T) {
 	control := NewDownloadControl()
 	control.Abort()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(control.Context())
 	defer cancel()
-	control.SetAbortFunc(cancel)
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatal("取消请求早于 HTTP 注册时，没有取消请求上下文")
 	}
@@ -30,11 +29,12 @@ func TestDownloadAbortBeforeRegistration(t *testing.T) {
 func TestDownloadAbortRegistrationRace(t *testing.T) {
 	for range 1000 {
 		control := NewDownloadControl()
-		ctx, cancel := context.WithCancel(context.Background())
+		var ctx context.Context
+		var cancel context.CancelFunc
 		var group sync.WaitGroup
 		group.Add(2)
 		go func() { defer group.Done(); control.Abort() }()
-		go func() { defer group.Done(); control.SetAbortFunc(cancel) }()
+		go func() { defer group.Done(); ctx, cancel = context.WithCancel(control.Context()) }()
 		group.Wait()
 		if !errors.Is(ctx.Err(), context.Canceled) {
 			cancel()
@@ -98,7 +98,7 @@ func TestDownloadInvalidRequestHasNoSideEffects(t *testing.T) {
 	if _, err := DownloadDriverWithControl(nvidiaManualPage, dir, nil, nil, nil); err == nil {
 		t.Fatal("缺失控制器仍然开始下载")
 	}
-	if _, err := DownloadDriverWithLog("", dir, nil, nil); err == nil {
+	if _, err := DownloadDriverWithControl("", dir, nil, nil, NewDownloadControl()); err == nil {
 		t.Fatal("缺失地址仍然开始下载")
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) || DownloadFailures() != before {

@@ -223,9 +223,9 @@ func runCLI(auto bool, silent bool, manualGPU string, downloadOnly bool) error {
 	// 3. Download
 	destDir := defaultDownloadDir()
 	fmt.Printf("\n[3/4] Downloading driver to %s...\n", destDir)
-	savedFile, err := DownloadDriverWithLog(driver.DownloadURL, destDir, func(pct int, speedMB, currMB, totMB float64) {
+	savedFile, err := DownloadDriverWithControl(driver.DownloadURL, destDir, func(pct int, speedMB, currMB, totMB float64) {
 		fmt.Printf("\rProgress: %3d%% (%.1f MB / %.1f MB) | Speed: %.2f MB/s", pct, currMB, totMB, speedMB)
-	}, func(message string) { fmt.Println("\n" + message) })
+	}, func(message string) { fmt.Println("\n" + message) }, NewDownloadControl())
 	fmt.Println()
 	if err != nil {
 		fmt.Printf("Download error: %v\n", err)

@@ -59,4 +59,10 @@ func TestAppVersionMatchesVersionRC(t *testing.T) {
 	if !strings.Contains(rc, `"FileVersion",      "`+quadDot+`\0"`) {
 		t.Errorf("version.rc 的 FileVersion 应为 %s（与 appVersion %s 一致）", quadDot, appVersion)
 	}
+	if !strings.Contains(rc, "PRODUCTVERSION  "+quadComma) {
+		t.Errorf("version.rc 的 PRODUCTVERSION 应为 %s（与 appVersion %s 一致）", quadComma, appVersion)
+	}
+	if !strings.Contains(rc, `"ProductVersion",   "`+quadDot+`\0"`) {
+		t.Errorf("version.rc 的 ProductVersion 应为 %s（与 appVersion %s 一致）", quadDot, appVersion)
+	}
 }

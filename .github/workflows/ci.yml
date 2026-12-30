@@ -33,6 +33,16 @@ jobs:
           go-version-file: go.mod
           cache: ${{ runner.environment == 'github-hosted' }}
 
+      - name: Check tracked generated artifacts
+        shell: pwsh
+        run: |
+          $bad = git ls-files | Where-Object { $_ -match '(^|/)__pycache__/|^.*\.pyc$|^.*\.exe~$' }
+          if ($bad) {
+            Write-Host "::error::已跟踪生成物不得入仓，请移出提交:"
+            Write-Host ($bad -join "`n")
+            exit 1
+          }
+
       - name: Check gofmt
         shell: pwsh
         run: |

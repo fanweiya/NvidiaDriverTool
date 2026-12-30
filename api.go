@@ -18,11 +18,6 @@ const (
 	nvidiaAjaxURL = "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup"
 )
 
-// FetchMetadata retrieves or loads cached product metadata from NVIDIA
-func FetchMetadata() ([]ProductMeta, error) {
-	return FetchMetadataWithLog(nil)
-}
-
 func FetchMetadataWithLog(log NetworkLog) ([]ProductMeta, error) {
 	// v2 preserves ProductTypeID; old caches cannot distinguish workstation and data center entries.
 	cachePath := filepath.Join(os.TempDir(), "nvidia_meta_cache_v2.json")
@@ -203,11 +198,6 @@ func normalizeGPUName(name string) string {
 	name = reStripGPU.ReplaceAllString(name, " ")
 	name = reStripMaxQ.ReplaceAllString(name, " ")
 	return strings.Join(strings.Fields(strings.ToLower(name)), " ")
-}
-
-// QueryDriver retrieves download details for a matched product
-func QueryDriver(meta *ProductMeta) (*DriverInfo, error) {
-	return QueryDriverWithLog(meta, nil)
 }
 
 func QueryDriverWithLog(meta *ProductMeta, log NetworkLog) (*DriverInfo, error) {

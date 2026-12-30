@@ -302,7 +302,7 @@ func TestLiveOfficialDownload(t *testing.T) {
 	if dir == "" {
 		t.Skip("set NVIDIA_LIVE_DOWNLOAD_DIR to test a full official download")
 	}
-	products, err := FetchMetadata()
+	products, err := FetchMetadataWithLog(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +311,7 @@ func TestLiveOfficialDownload(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		driver, err := QueryDriver(meta)
+		driver, err := QueryDriverWithLog(meta, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -320,12 +320,12 @@ func TestLiveOfficialDownload(t *testing.T) {
 			continue
 		}
 		last := -1
-		path, err := DownloadDriverWithLog(driver.DownloadURL, dir, func(pct int, speed, current, total float64) {
+		path, err := DownloadDriverWithControl(driver.DownloadURL, dir, func(pct int, speed, current, total float64) {
 			if pct/10 != last || pct == 100 {
 				last = pct / 10
 				t.Logf("%d%% %.1f/%.1f MB %.1f MB/s", pct, current, total, speed)
 			}
-		}, func(message string) { t.Log(message) })
+		}, func(message string) { t.Log(message) }, NewDownloadControl())
 		if err != nil {
 			t.Fatal(err)
 		}
