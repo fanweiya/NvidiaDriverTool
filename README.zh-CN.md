@@ -74,7 +74,9 @@ go build -trimpath -ldflags "-s -w -H windowsgui" -o NvidiaDriverTool.exe .
 .\NvidiaDriverTool.exe --selftest
 ```
 
-[detector.go](detector.go) 识别显卡，[api.go](api.go) 匹配产品，[download_engine.go](download_engine.go) 管理下载，[installer.go](installer.go) 启动安装程序，[optimizer.go](optimizer.go) 备份和恢复 TDR 设置。维护者使用 [build.ps1](build.ps1)、MyGo CLI 与签名密钥生成支持自动更新的安装包。
+[detector.go](detector.go) 识别显卡，[api.go](api.go) 匹配产品，[download_engine.go](download_engine.go) 管理下载，[installer.go](installer.go) 启动安装程序，[optimizer.go](optimizer.go) 备份和恢复 TDR 设置。本地构建无需私钥。推送与版本号匹配的标签后，[发布流程](.github/workflows/release.yml) 仅在签名步骤读取 `update-signing` 环境中的项目专用 Ed25519 私钥。维护者执行 `./build.ps1 -Upload` 验签并发布到 R2。
+
+旧版通过原更新地址安装 1.0.11，重启后再次检查更新，即可获取使用新密钥签名的版本。
 
 ## 许可证
 

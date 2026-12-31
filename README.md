@@ -74,7 +74,9 @@ go build -trimpath -ldflags "-s -w -H windowsgui" -o NvidiaDriverTool.exe .
 .\NvidiaDriverTool.exe --selftest
 ```
 
-[detector.go](detector.go) identifies the GPU, [api.go](api.go) matches products, [download_engine.go](download_engine.go) manages transfers and [installer.go](installer.go) starts the installer. [optimizer.go](optimizer.go) handles TDR backup and restoration. Maintainers use [build.ps1](build.ps1) with the MyGo CLI and a signing key to create update-enabled packages.
+[detector.go](detector.go) identifies the GPU, [api.go](api.go) matches products, [download_engine.go](download_engine.go) manages transfers and [installer.go](installer.go) starts the installer. [optimizer.go](optimizer.go) handles TDR backup and restoration. Local builds need no signing key. A matching version tag runs the [release workflow](.github/workflows/release.yml). Only its signing step reads the project's Ed25519 key from the `update-signing` environment. Maintainers run `./build.ps1 -Upload` to verify the signed release and publish it to R2.
+
+Older installations receive 1.0.11 through their original update channel. After restarting, check for updates again to get releases signed with the new key.
 
 ## License
 
