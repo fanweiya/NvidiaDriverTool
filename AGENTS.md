@@ -27,13 +27,19 @@ Windows x64，Go 版本以 go.mod 为准：
 
 ```powershell
 go test -count=1 ./...
-go build -trimpath -ldflags "-s -w -H windowsgui" -o NvidiaDriverTool.exe .
-.\NvidiaDriverTool.exe --selftest
+go build -trimpath -ldflags "-s -w -H windowsgui" -o .verification/NvidiaDriverTool.exe .
+.\.verification\NvidiaDriverTool.exe --selftest
 ```
 
-CI（.github/workflows/ci.yml）：windows-latest 跑 gofmt、vet、全部测试与 Windows 编译；
-verify 作业确认是计费拒绝且未分配 runner 才回退 240 自托管（ci240-winpub-nvidia），
-确认不了就阻断，不无条件降级。正式发布走 build.ps1（MyGo CLI 加签名密钥）。
+CI 检查格式、依赖、静态分析、全部测试和 Windows 编译。验证应用升级用 `--selftest`，不启动驱动安装。
+
+## 发布和跨机协作
+
+- 从 `origin/main` 同步最新提交，保留本地改动。动手前确认其他维护者的工作范围。源码归档和便携 EXE 不代表当前分支，Git 会忽略部分构建产物。
+- 常规 CI 和正式构建优先使用 GitHub 托管 Windows。只有 `windows-result.yml` 确认同一次任务明确耗尽额度、尚未分配 Runner 且未执行步骤时，才允许 `ci240-winpub-nvidia` 测试和构建。拉取请求、付款异常、超时、取消或测试失败均不得切换。240 不接收私钥和发布写权限。
+- 手动运行 `release.yml` 只测试打包。正式发布前核对 CI、应用版本、`mygo.json`、更新日志和已有 Release。在 `main` 当前提交推送未使用的 `vX.Y.Z` 标签。工作流通过 `./build.ps1 -ForRelease` 构建，独立的 GitHub 托管任务在 `update-signing` 环境用本项目密钥签名、验签，随后发布。说明或维护工具变更无需创建应用版本。
+- 仅使用 GitHub Releases，保留历史版本，不向 R2 上传。旧客户端若仍请求停用的更新地址，应从本仓库最新正式 Release 手动升级一次。打包其他产品前核对便携 EXE 的版本与 GitHub 附件 SHA-256，排除旧版和备份。
+- 发布后在 PowerShell 设置 `$env:MYGO_VERIFY_ROUTES='1'`，运行 `go test -count=1 -v -run '^(TestPublishedUpdateIntegrity|TestPublishedReleaseRoutes)$' .`，核验 GitHub 直连、`gh-proxy.com` 和 `gh-proxy.org` 的清单、完整包及签名。
 
 ## 成功标准
 
