@@ -33,3 +33,6 @@ NvidiaDriverTool.exe~
 build-upload.log
 .verification/
 .agents/lock-*.json
+
+# CodeGraph 本地索引（大目录，只忽略不删数据）
+.codegraph/
