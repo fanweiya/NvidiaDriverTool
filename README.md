@@ -74,9 +74,9 @@ go build -trimpath -ldflags "-s -w -H windowsgui" -o NvidiaDriverTool.exe .
 .\NvidiaDriverTool.exe --selftest
 ```
 
-[detector.go](detector.go) identifies the GPU, [api.go](api.go) matches products, [download_engine.go](download_engine.go) manages transfers and [installer.go](installer.go) starts the installer. [optimizer.go](optimizer.go) handles TDR backup and restoration. Local builds need no signing key. A matching version tag runs the [release workflow](.github/workflows/release.yml). Only its signing step reads the project's Ed25519 key from the `update-signing` environment. Maintainers run `./build.ps1 -Upload` to verify the signed release and publish it to R2.
+[detector.go](detector.go) identifies the GPU, [api.go](api.go) matches products, [download_engine.go](download_engine.go) manages transfers and [installer.go](installer.go) starts the installer. [optimizer.go](optimizer.go) handles TDR backup and restoration. Local builds need no signing key. Push a matching version tag to run the [release workflow](.github/workflows/release.yml). Only the signing step reads the project's Ed25519 key from the `update-signing` environment. The workflow signs the manifest and full package and publishes them to GitHub Releases.
 
-Older installations receive 1.0.11 through their original update channel. After restarting, check for updates again to get releases signed with the new key.
+The updater tries GitHub Releases directly, then gh-proxy.com and gh-proxy.org for the same public assets if a download or verification fails. It verifies the signed manifest and the package before installation. Older installations use their original address to find the transition release. Restart after updating.
 
 ## License
 

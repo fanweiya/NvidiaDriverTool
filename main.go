@@ -74,6 +74,7 @@ func attachConsoleIfNeeded() {
 }
 
 func main() {
+	configureUpdates()
 	startUpdateCleanup()
 
 	// Attach to parent console if run from terminal
