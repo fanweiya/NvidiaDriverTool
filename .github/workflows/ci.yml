@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   build:
+    name: Windows tests and build
     runs-on: windows-latest
     timeout-minutes: 25
     continue-on-error: ${{ github.repository == 'fanweiya/NvidiaDriverTool' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
