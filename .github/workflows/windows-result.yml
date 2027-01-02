@@ -54,5 +54,6 @@ jobs:
             if ($notes.Count) { throw 'No explicit quota exhaustion. Check GitHub billing and the job annotation.' }
           }
           if (-not $route) { Write-Host '::warning::Could not verify the hosted result; defaulting route=hosted.'; $route = 'hosted' }
+          if ($route -notin 'hosted','ci240') { throw "Invalid route: '$route' (expected hosted or ci240)." }
           Write-Host "Hosted build route: $route"
           "route=$route" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8

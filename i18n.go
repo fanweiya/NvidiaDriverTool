@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -50,9 +52,43 @@ func readSettings() AppSettings {
 
 // writeSettings 写回应用设置。
 func writeSettings(s AppSettings) {
-	if data, err := json.MarshalIndent(s, "", "  "); err == nil {
-		_ = os.WriteFile(settingsPath(), data, 0644)
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		log.Printf("保存设置失败: %v", err)
+		return
 	}
+	if err := writeFileAtomic(settingsPath(), data); err != nil {
+		log.Printf("保存设置失败: %v", err)
+	}
+}
+
+// writeFileAtomic 同目录写唯一临时件、同步后改名替换，截断或中断不损坏正式件。
+func writeFileAtomic(path string, data []byte) error {
+	if !json.Valid(data) {
+		return fmt.Errorf("拒绝写入无效 JSON: %s", path)
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
 }
 
 // SaveDownloadDir 保存用户选择的下载目录。

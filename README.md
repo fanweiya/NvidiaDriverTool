@@ -78,7 +78,7 @@ go build -trimpath -ldflags "-s -w -H windowsgui" -o NvidiaDriverTool.exe .
 
 The updater tries GitHub Releases directly, then gh-proxy.com and gh-proxy.org for the same public assets if a download or verification fails. It verifies the signed manifest and the package before installation. Older installations use their original address to find the transition release. Restart after updating.
 
-CI quota routing: spending limit/budget 耗尽属额度耗尽、切 240；付款失败/卡异常不切；判定失败/超时默认 route=hosted，不挂发布链。
+CI quota routing: spending-limit/budget exhaustion counts as exhausted quota and switches to 240; payment failure/card problems do not switch; a failed or timed-out quota check defaults to route=hosted and does not block the release chain.
 
 ## License
 

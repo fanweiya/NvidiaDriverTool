@@ -78,6 +78,8 @@ go build -trimpath -ldflags "-s -w -H windowsgui" -o NvidiaDriverTool.exe .
 
 检查更新和下载完整包时优先直连 GitHub Releases。下载或验证失败时，依次通过 gh-proxy.com 和 gh-proxy.org 读取同一份公开文件。程序会验证清单签名，并在安装前校验完整包。旧版通过原地址获取过渡更新，安装后重启即可。
 
+CI 额度路由：spending limit/budget 耗尽属额度耗尽、切 240；付款失败/卡异常不切；判定失败/超时默认 route=hosted，不挂发布链。
+
 ## 许可证
 
 [MIT](LICENSE)
